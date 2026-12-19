@@ -71,3 +71,20 @@ ses fichiers : la revérification passe par l'historique.
 Le moteur (`moteur/`) est en Rust, sans aucune dépendance externe :
 `cd moteur && cargo build --release`. L'installateur le compile tout seul si le binaire
 fourni ne fonctionne pas sur votre système.
+
+## Développement
+
+Le pipeline qualité et sécurité se lance d'une commande :
+
+```bash
+bash tools/check.sh
+```
+
+Il enchaîne : compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
+(`unittest`), lint Rust (`clippy`) et Python (`ruff`), analyse sécurité Python (`bandit`),
+audit des dépendances Rust (`cargo-audit`), détection de secrets (`gitleaks`), analyse
+statique (`semgrep`, règles du projet dans `.semgrep.yml`) et tests d'intégration du
+binaire compilé.
+
+Les pull requests sont testées automatiquement sur la machine de développement par
+[Testos](https://github.com/boudicourt/testos), qui poste le résultat sur la PR.
