@@ -1,2 +1,2 @@
 def formater(nom):
-    return nom.upper()
+    return "M. " + nom.upper()
