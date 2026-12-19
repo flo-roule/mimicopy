@@ -1,2 +1,2 @@
 ligne commune
-version de la PR (contenu different)
+version resolue par la fausse IA (test)
