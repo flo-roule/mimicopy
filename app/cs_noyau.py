@@ -1,0 +1,537 @@
+"""Mimicopy — noyau sans interface graphique.
+
+Réglages, file d'attente séquentielle, pilotage du moteur Rust (événements
+JSON sur sa sortie, commandes sur son entrée), historique et formatage.
+Ce module n'importe pas GTK : il est testable seul.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from urllib.parse import unquote, urlparse
+
+NOM = "mimicopy"
+DOSSIER_LIB = os.path.dirname(os.path.abspath(__file__))
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), NOM)
+CONFIG = os.path.join(CONFIG_DIR, "config.json")
+DONNEES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), NOM)
+HISTORIQUE = os.path.join(DONNEES, "historique")
+ETAT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", NOM, "etat.json")
+LOGO = os.path.join(DOSSIER_LIB, "mimicopy-logo.png")
+VERSION = "2.1"
+
+
+def _migrer():
+    """Reprend les réglages et l'historique de la version 2.0 (« copie-securisee »)."""
+    for nouveau in (CONFIG_DIR, DONNEES):
+        ancien = os.path.join(os.path.dirname(nouveau), "copie-securisee")
+        if os.path.isdir(ancien) and not os.path.exists(nouveau):
+            try:
+                os.rename(ancien, nouveau)
+            except OSError:
+                pass
+
+
+_migrer()
+
+DEFAUTS = {
+    "algo": "b2",
+    "conflit": "demander",
+    "conflit_different": "renommer",
+    "essais": 2,
+    "strict": False,
+    "fichier_empreintes": False,
+    "fils": 0,
+    "limite": 0,
+    "attente_reseau": 600,
+    "exclusions": ["Thumbs.db", "desktop.ini", ".DS_Store", ".Trash-*", ".directory"],
+    "favoris": [],
+    "notifications": True,
+    "fermer_si_succes": True,
+    "menu_coller": True,
+    "menu_verifier": True,
+    "icone_au_demarrage": True,
+    "historique_jours": 365,
+}
+
+
+def moteur():
+    """Chemin du moteur Rust : à côté de ce fichier, sinon dans le PATH."""
+    local = os.path.join(DOSSIER_LIB, "mimicopy-moteur")
+    if os.access(local, os.X_OK):
+        return local
+    return shutil.which("mimicopy-moteur") or local
+
+
+# ----------------------------------------------------------------- réglages --
+
+def charger_config():
+    cfg = dict(DEFAUTS)
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            lu = json.load(f)
+        if isinstance(lu, dict):
+            cfg.update({k: v for k, v in lu.items() if k in DEFAUTS})
+    except (OSError, ValueError):
+        pass
+    cfg["favoris"] = [f for f in cfg.get("favoris", []) if isinstance(f, str)]
+    return cfg
+
+
+def enregistrer_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CONFIG)
+
+
+# ---------------------------------------------------------------- formatage --
+
+def fmt_taille(o):
+    o = int(o or 0)
+    if o < 1000:
+        return f"{o} o"
+    for unite in ("Ko", "Mo", "Go", "To"):
+        o /= 1000
+        if o < 1000 or unite == "To":
+            return f"{o:.1f} {unite}".replace(".", ",")
+    return f"{o} o"
+
+
+def fmt_debit(o):
+    return fmt_taille(o) + "/s"
+
+
+def fmt_duree(s):
+    s = int(s or 0)
+    if s >= 3600:
+        return f"{s // 3600} h {s % 3600 // 60:02d} min"
+    if s >= 60:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s} s"
+
+
+def fmt_date(t):
+    return time.strftime("%d/%m/%Y %H:%M", time.localtime(t)) if t else "—"
+
+
+PHASES = {
+    "preparation": "Préparation",
+    "copie": "Copie",
+    "ecriture": "Écriture sur le disque",
+    "verification": "Vérification",
+    "nouvelle_copie": "Nouvelle copie des fichiers en échec",
+    "nettoyage": "Suppression des originaux vérifiés",
+    "miroir": "Miroir",
+}
+
+ETATS_FICHIER = {
+    "prevu": "en attente",
+    "copie": "copié",
+    "verifie": "vérifié",
+    "corrige": "vérifié après nouvelle copie",
+    "deplace_direct": "déplacé (même disque)",
+    "echec_copie": "échec de la copie",
+    "echec_verif": "empreinte différente",
+    "corrompu": "CORROMPU",
+    "illisible": "illisible",
+    "modifie": "modifié depuis la copie",
+    "sans_empreinte": "sans empreinte enregistrée",
+    "garde": "différent, laissé tel quel",
+}
+
+ETATS_ECHEC = {"echec_copie", "echec_verif", "corrompu", "illisible"}
+
+
+# -------------------------------------------------------- presse-papiers --
+
+def chemins_depuis_presse_papiers(texte):
+    """Analyse le contenu copié par Fichiers (x-special/gnome-copied-files
+    ou text/uri-list). Renvoie (mode, chemins) avec mode copier|deplacer."""
+    lignes = [l.strip() for l in (texte or "").replace("\r", "").split("\n") if l.strip()]
+    mode = "copier"
+    if lignes and lignes[0] in ("copy", "cut"):
+        mode = "deplacer" if lignes.pop(0) == "cut" else "copier"
+    chemins = []
+    for l in lignes:
+        if l.startswith("#"):
+            continue
+        u = urlparse(l)
+        if u.scheme == "file":
+            chemins.append(unquote(u.path))
+        elif l.startswith("/"):
+            chemins.append(l)
+    return mode, chemins
+
+
+# -------------------------------------------------------------- historique --
+
+def lister_historique():
+    """Résumés des opérations passées, de la plus récente à la plus ancienne.
+    Ne charge pas la liste des fichiers (elle peut être très longue)."""
+    resumes = []
+    try:
+        noms = [n for n in os.listdir(HISTORIQUE) if n.endswith(".json")]
+    except OSError:
+        return []
+    for n in noms:
+        p = os.path.join(HISTORIQUE, n)
+        try:
+            with open(p, encoding="utf-8") as f:
+                debut = f.read(65536)
+            i = debut.find('"fichiers":')
+            if i < 0:
+                d = json.loads(debut) if len(debut) < 65536 else json.load(open(p, encoding="utf-8"))
+            else:
+                d = json.loads(debut[:i].rstrip().rstrip(",") + "}")
+            d["chemin"] = p
+            resumes.append(d)
+        except (OSError, ValueError):
+            continue
+    resumes.sort(key=lambda d: d.get("debut", 0), reverse=True)
+    return resumes
+
+
+def charger_historique(chemin):
+    with open(chemin, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def nettoyer_historique(jours):
+    if not jours:
+        return
+    limite = time.time() - jours * 86400
+    for d in lister_historique():
+        if d.get("debut", 0) < limite:
+            try:
+                os.remove(d["chemin"])
+            except OSError:
+                pass
+
+
+def exporter_csv(hist, chemin):
+    import csv
+    with open(chemin, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["source", "destination", "taille", "empreinte source", "empreinte copie", "état", "message"])
+        for x in hist.get("fichiers", []):
+            w.writerow([x["src"], x["dst"], x["taille"], x.get("h_src") or "", x.get("h_dst") or "",
+                        ETATS_FICHIER.get(x["etat"], x["etat"]), x.get("message", "")])
+
+
+def titre_operation(d):
+    sources = d.get("sources") or []
+    n = len(sources)
+    nom = os.path.basename(sources[0].rstrip("/")) if n else "liste de fichiers"
+    quoi = nom if n == 1 else f"{n} éléments"
+    t = d.get("type") or d.get("mode")
+    if t in ("verification", "verifier"):
+        return f"Vérification de {quoi}"
+    verbe = "Déplacement" if t in ("deplacement", "deplacer") else "Copie"
+    return f"{verbe} de {quoi}"
+
+
+# ------------------------------------------------------------------ tâches --
+
+class Tache:
+    """Une opération de la file d'attente, pilotant un processus moteur."""
+
+    _compteur = 0
+
+    def __init__(self, mode, sources, dest=None, options=None, liste=None, attendu=None, titre=None):
+        Tache._compteur += 1
+        self.num = Tache._compteur
+        self.mode = mode  # copier | deplacer | verifier
+        self.sources = list(sources)
+        self.dest = dest
+        self.options = dict(options or {})
+        self.liste = liste
+        self.attendu = attendu
+        self.id = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}-{self.num}"
+        self.etat = "attente"  # attente | en_cours | fini | annule | erreurs | erreur
+        self.dernier = {}  # dernier événement de progression
+        self.debut = None
+        self.fin = None
+        self.fichiers = []  # derniers fichiers traités (pour l'affichage)
+        self.echecs = []
+        self.echantillons = []  # (fraction faite, débit, phase)
+        self.question = None
+        self.proc = None
+        self.ecouteurs = []
+        self._titre = titre
+
+    @property
+    def titre(self):
+        if self._titre:
+            return self._titre
+        return titre_operation({"sources": self.sources, "type": self.mode})
+
+    def arguments(self, cfg):
+        o = {**cfg, **self.options}
+        a = [moteur(), self.mode]
+        if self.mode != "verifier":
+            a += ["--vers", self.dest, "--conflit", o["conflit"], "--conflit-different", o["conflit_different"],
+                  "--essais", str(o["essais"])]
+            a += ["--attente-reseau", str(o["attente_reseau"])]
+            if o.get("fichier_empreintes"):
+                a.append("--fichier-empreintes")
+            if o.get("miroir"):
+                a.append("--miroir")
+            for m in o.get("exclusions", []):
+                a += ["--exclure", m]
+            if self.liste:
+                a += ["--liste", self.liste]
+        elif self.attendu:
+            a += ["--attendu", self.attendu]
+        a += ["--algo", o["algo"], "--historique", HISTORIQUE, "--id", self.id]
+        if o.get("strict"):
+            a.append("--strict")
+        if o.get("limite"):
+            a += ["--limite", str(int(o["limite"]))]
+        if o.get("fils"):
+            a += ["--fils", str(int(o["fils"]))]
+        a.append("--")
+        return a + self.sources
+
+    # -- commandes envoyées au moteur
+    def envoyer(self, cmd):
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.proc.stdin.write(cmd + "\n")
+                self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def pause(self):
+        self.envoyer("pause")
+
+    def reprendre(self):
+        self.envoyer("reprendre")
+
+    def annuler(self):
+        if self.etat == "attente":
+            self.etat = "annule"
+            self._notifier({"t": "retire"})
+        else:
+            self.envoyer("annuler")
+
+    def limiter(self, octets):
+        self.envoyer(f"limite {int(octets)}")
+
+    def repondre(self, sujet, reponse):
+        self.question = None
+        self.envoyer(f"{sujet} {reponse}")
+
+    def _notifier(self, ev):
+        for f in list(self.ecouteurs):
+            try:
+                f(self, ev)
+            except Exception as e:  # une fenêtre fermée ne doit pas bloquer la copie
+                print("mimicopy :", e)
+
+    def _evenement(self, ev):
+        t = ev.get("t")
+        if t == "progres":
+            self.dernier = ev
+            total = max(ev.get("total", 1), 1)
+            frac = min(ev.get("fait", 0) / total, 1.0)
+            if not ev.get("pause"):
+                self.echantillons.append((frac, ev.get("debit", 0.0), ev.get("phase")))
+                if len(self.echantillons) > 4000:  # on allège la courbe
+                    self.echantillons = self.echantillons[::2]
+        elif t == "fichier":
+            f = ev["f"]
+            self.fichiers.append(f)
+            if len(self.fichiers) > 300:
+                del self.fichiers[:100]
+            if f["etat"] in ETATS_ECHEC:
+                self.echecs.append(f)
+            elif f["etat"] in ("corrige", "verifie"):
+                self.echecs = [x for x in self.echecs if x["dst"] != f["dst"]]
+        elif t == "question":
+            self.question = ev
+        elif t == "fin":
+            self.fin = ev
+            self.etat = {"ok": "fini", "annule": "annule"}.get(ev.get("resultat"), "erreurs")
+        elif t == "erreur":
+            self.fin = ev
+            self.etat = "erreur"
+        self._notifier(ev)
+
+    def executer(self, cfg):
+        """Bloquant : lance le moteur et lit ses événements jusqu'à la fin."""
+        self.etat = "en_cours"
+        self.debut = time.time()
+        try:
+            self.proc = subprocess.Popen(self.arguments(cfg), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True, bufsize=1)
+        except OSError as e:
+            self._evenement({"t": "erreur", "message": f"Impossible de lancer le moteur : {e}"})
+            return
+        self._notifier({"t": "lance"})
+        for ligne in self.proc.stdout:
+            try:
+                ev = json.loads(ligne)
+            except ValueError:
+                continue
+            self._evenement(ev)
+        self.proc.wait()
+        if self.fin is None:
+            err = (self.proc.stderr.read() or "").strip()
+            self._evenement({"t": "erreur", "message": err or f"Le moteur s'est arrêté (code {self.proc.returncode})."})
+
+
+class File:
+    """File d'attente : les opérations s'exécutent une par une, dans l'ordre."""
+
+    def __init__(self, sur_changement=None):
+        self.taches = []
+        self.verrou = threading.Lock()
+        self.sur_changement = sur_changement  # appelé (depuis n'importe quel fil)
+        self.en_pause = False
+        self._fil = None
+
+    def ajouter(self, tache):
+        with self.verrou:
+            self.taches.append(tache)
+        self._changement()
+        self._lancer_si_libre()
+        return tache
+
+    def courante(self):
+        return next((t for t in self.taches if t.etat == "en_cours"), None)
+
+    def en_attente(self):
+        return [t for t in self.taches if t.etat == "attente"]
+
+    def actives(self):
+        return [t for t in self.taches if t.etat in ("attente", "en_cours")]
+
+    def deplacer(self, tache, delta):
+        with self.verrou:
+            attente = self.en_attente()
+            if tache not in attente:
+                return
+            i = attente.index(tache)
+            j = max(0, min(len(attente) - 1, i + delta))
+            if i == j:
+                return
+            autre = attente[j]
+            a, b = self.taches.index(tache), self.taches.index(autre)
+            self.taches[a], self.taches[b] = self.taches[b], self.taches[a]
+        self._changement()
+
+    def retirer(self, tache):
+        if tache.etat == "attente":
+            tache.annuler()
+            self._changement()
+
+    def mettre_en_pause(self, oui):
+        """Suspend le démarrage des opérations suivantes (la courante continue)."""
+        self.en_pause = oui
+        self._changement()
+        if not oui:
+            self._lancer_si_libre()
+
+    def nettoyer(self):
+        with self.verrou:
+            self.taches = [t for t in self.taches if t.etat in ("attente", "en_cours")]
+        self._changement()
+
+    def _changement(self):
+        if self.sur_changement:
+            self.sur_changement()
+        ecrire_etat(self)
+
+    def _lancer_si_libre(self):
+        with self.verrou:
+            if self.en_pause or (self._fil and self._fil.is_alive()):
+                return
+            suivante = next((t for t in self.taches if t.etat == "attente"), None)
+            if not suivante:
+                return
+            suivante.etat = "en_cours"
+            self._fil = threading.Thread(target=self._travailler, args=(suivante,), daemon=True)
+            self._fil.start()
+
+    def _travailler(self, tache):
+        cfg = charger_config()
+
+        def suivi(_t, ev):
+            if ev.get("t") in ("progres", "fin", "erreur", "lance"):
+                ecrire_etat(self)
+
+        tache.ecouteurs.append(suivi)
+        tache.executer(cfg)
+        self._changement()
+        with self.verrou:
+            self._fil = None
+        self._lancer_si_libre()
+
+
+def ecrire_etat(file):
+    """État résumé pour l'icône de la barre du haut."""
+    try:
+        os.makedirs(os.path.dirname(ETAT), exist_ok=True)
+        c = file.courante()
+        d = {"maj": time.time(), "attente": len(file.en_attente()), "en_cours": None, "pause_file": file.en_pause}
+        if c:
+            p = c.dernier
+            d["en_cours"] = {
+                "titre": c.titre,
+                "pct": int(100 * p.get("fait", 0) / max(p.get("total", 1), 1)) if p else 0,
+                "phase": PHASES.get(p.get("phase"), "") if p else "",
+                "pause": bool(p.get("pause")) if p else False,
+            }
+        tmp = ETAT + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(tmp, ETAT)
+    except OSError:
+        pass
+
+
+# ------------------------------------------- reprendre, recopier, revérifier --
+
+def tache_recopier_echecs(hist):
+    """Recopie uniquement les fichiers en échec d'une opération passée."""
+    paires = [(x["src"], x["dst"]) for x in hist.get("fichiers", [])
+              if x["etat"] in ("echec_copie", "echec_verif") and os.path.exists(x["src"])]
+    if not paires:
+        return None
+    os.makedirs(DONNEES, exist_ok=True)
+    liste = os.path.join(DONNEES, f"liste-{int(time.time() * 1000)}.txt")
+    with open(liste, "w", encoding="utf-8") as f:
+        for s, d in paires:
+            f.write(f"{s}\t{d}\n")
+    mode = "deplacer" if hist.get("type") == "deplacement" else "copier"
+    return Tache(mode, [], hist["dest"], {"conflit": "ecraser"}, liste=liste,
+                 titre=f"Nouvelle copie de {len(paires)} fichier(s) en échec")
+
+
+def tache_reprendre(hist):
+    """Relance une opération interrompue : ce qui est déjà copié est gardé."""
+    mode = "deplacer" if hist.get("type") == "deplacement" else "copier"
+    sources = [s for s in hist.get("sources", []) if os.path.lexists(s)]
+    if not sources:
+        return None
+    opts = {"conflit": "intelligent", "conflit_different": "ignorer", "algo": hist.get("algo", "b2"), "miroir": hist.get("miroir", False)}
+    return Tache(mode, sources, hist["dest"], opts, titre="Reprise : " + titre_operation(hist))
+
+
+def tache_reverifier(hist):
+    """Revérifie les copies d'une opération passée à partir de l'historique."""
+    lignes = [(hist.get("algo", "b2"), x["h_src"], x["dst"]) for x in hist.get("fichiers", [])
+              if x["etat"] in ("verifie", "corrige") and x.get("h_src") and os.path.exists(x["dst"])]
+    if not lignes:
+        return None
+    os.makedirs(DONNEES, exist_ok=True)
+    attendu = os.path.join(DONNEES, f"attendu-{int(time.time() * 1000)}.txt")
+    with open(attendu, "w", encoding="utf-8") as f:
+        for a, h, d in lignes:
+            f.write(f"{a}\t{h}\t{d}\n")
+    return Tache("verifier", [], attendu=attendu, titre=f"Revérification de {len(lignes)} fichier(s)")
