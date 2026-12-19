@@ -1,0 +1,13 @@
+# Binaires compilés
+bin/
+moteur/target/
+*.tar.gz
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Éditeurs
+*.swp
+*.swo
+*~
