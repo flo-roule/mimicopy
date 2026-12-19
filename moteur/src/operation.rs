@@ -155,7 +155,7 @@ impl Ctx {
                             self.etat.attente_depuis.store(0, SeqCst);
                             return Err(format!("connexion perdue ({})", message_io(&e)));
                         }
-                        let accessibles = chemins.iter().all(|p| p.parent().map_or(true, |d| fs::metadata(d).is_ok()));
+                        let accessibles = chemins.iter().all(|p| p.parent().is_none_or(|d| fs::metadata(d).is_ok()));
                         if accessibles {
                             break;
                         }
@@ -867,7 +867,7 @@ pub fn executer(cfg: Config) -> i32 {
                 continue;
             };
             let Some(nom) = s.file_name() else { continue };
-            let meme_dossier = s.parent().and_then(|p| fs::canonicalize(p).ok()).map_or(false, |p| p == dest);
+            let meme_dossier = s.parent().and_then(|p| fs::canonicalize(p).ok()).is_some_and(|p| p == dest);
             let dossier = m.is_dir();
             if meme_dossier && cfg.mode == Mode::Deplacer {
                 etat.remarque(format!("Déjà dans la destination : {}", s.display()));
@@ -1071,7 +1071,7 @@ pub fn executer(cfg: Config) -> i32 {
         // Test uniquement (version de débogage) : abîme une copie pour
         // vérifier que la vérification et la nouvelle copie fonctionnent.
         for f in etat.fichiers.lock().unwrap().iter() {
-            if f.dst.file_name().map_or(false, |n| n.to_string_lossy() == nom) {
+            if f.dst.file_name().is_some_and(|n| n.to_string_lossy() == nom) {
                 if let Ok(mut d) = fs::read(&f.dst) {
                     if let Some(o) = d.first_mut() {
                         *o ^= 0xff;

@@ -270,3 +270,163 @@ impl Sha256 {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_algo_depuis_b2() {
+        assert_eq!(Algo::depuis("b2"), Some(Algo::B2));
+        assert_eq!(Algo::depuis("blake2"), Some(Algo::B2));
+        assert_eq!(Algo::depuis("blake2b"), Some(Algo::B2));
+    }
+
+    #[test]
+    fn test_algo_depuis_sha256() {
+        assert_eq!(Algo::depuis("sha256"), Some(Algo::Sha256));
+    }
+
+    #[test]
+    fn test_algo_depuis_inconnu() {
+        assert_eq!(Algo::depuis("md5"), None);
+        assert_eq!(Algo::depuis(""), None);
+    }
+
+    #[test]
+    fn test_algo_nom() {
+        assert_eq!(Algo::B2.nom(), "b2");
+        assert_eq!(Algo::Sha256.nom(), "sha256");
+    }
+
+    #[test]
+    fn test_blake2b_vide() {
+        // Empreinte BLAKE2b-512 d'une chaîne vide (vérifiée avec b2sum)
+        let h = Blake2b::new();
+        let resultat = h.fin();
+        let hex: String = resultat.iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(
+            hex,
+            "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce"
+        );
+    }
+
+    #[test]
+    fn test_blake2b_abc() {
+        // Empreinte BLAKE2b-512 de "abc" (vérifiée avec b2sum)
+        let mut h = Blake2b::new();
+        h.maj(b"abc");
+        let resultat = h.fin();
+        let hex: String = resultat.iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(
+            hex,
+            "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"
+        );
+    }
+
+    #[test]
+    fn test_sha256_vide() {
+        // Empreinte SHA-256 d'une chaîne vide (bien connue)
+        let h = Sha256::new();
+        let resultat = h.fin();
+        let hex: String = resultat.iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(
+            hex,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn test_sha256_abc() {
+        // Empreinte SHA-256 de "abc" (bien connue)
+        let mut h = Sha256::new();
+        h.maj(b"abc");
+        let resultat = h.fin();
+        let hex: String = resultat.iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(
+            hex,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn test_sha256_plusieurs_appels_maj() {
+        // Tester que plusieurs appels à maj() donnent le même résultat
+        let mut h1 = Sha256::new();
+        h1.maj(b"a");
+        h1.maj(b"b");
+        h1.maj(b"c");
+        let r1 = h1.fin();
+
+        let mut h2 = Sha256::new();
+        h2.maj(b"abc");
+        let r2 = h2.fin();
+
+        assert_eq!(r1, r2);
+    }
+
+    #[test]
+    fn test_blake2b_plusieurs_appels_maj() {
+        let mut h1 = Blake2b::new();
+        h1.maj(b"a");
+        h1.maj(b"b");
+        h1.maj(b"c");
+        let r1 = h1.fin();
+
+        let mut h2 = Blake2b::new();
+        h2.maj(b"abc");
+        let r2 = h2.fin();
+
+        assert_eq!(r1, r2);
+    }
+
+    #[test]
+    fn test_empreinte_enum_b2() {
+        let mut e = Algo::B2.nouveau();
+        e.maj(b"test");
+        let hex = e.hex();
+        assert_eq!(hex.len(), 128); // 64 octets = 128 caractères hex
+    }
+
+    #[test]
+    fn test_empreinte_enum_sha256() {
+        let mut e = Algo::Sha256.nouveau();
+        e.maj(b"test");
+        let hex = e.hex();
+        assert_eq!(hex.len(), 64); // 32 octets = 64 caractères hex
+    }
+
+    #[test]
+    fn test_gros_bloc_blake2b() {
+        // Tester avec plus de 128 octets (plusieurs blocs)
+        let data = vec![0u8; 1000];
+        let mut h1 = Blake2b::new();
+        h1.maj(&data);
+        let r1 = h1.fin();
+
+        // Même donnée en deux appels
+        let mut h2 = Blake2b::new();
+        h2.maj(&data[..500]);
+        h2.maj(&data[500..]);
+        let r2 = h2.fin();
+
+        assert_eq!(r1, r2);
+    }
+
+    #[test]
+    fn test_gros_bloc_sha256() {
+        // Tester avec plus de 64 octets (plusieurs blocs)
+        let data = vec![0u8; 1000];
+        let mut h1 = Sha256::new();
+        h1.maj(&data);
+        let r1 = h1.fin();
+
+        // Même donnée en deux appels
+        let mut h2 = Sha256::new();
+        h2.maj(&data[..500]);
+        h2.maj(&data[500..]);
+        let r2 = h2.fin();
+
+        assert_eq!(r1, r2);
+    }
+}

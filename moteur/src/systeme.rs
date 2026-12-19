@@ -100,7 +100,7 @@ pub fn montage_de(p: &Path) -> Option<Montage> {
         if !p.starts_with(&point) {
             continue;
         }
-        let plus_long = meilleur.as_ref().map_or(true, |m| point.as_os_str().len() >= m.point.as_os_str().len());
+        let plus_long = meilleur.as_ref().is_none_or(|m| point.as_os_str().len() >= m.point.as_os_str().len());
         if plus_long {
             meilleur = Some(Montage {
                 point,

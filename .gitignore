@@ -3,6 +3,14 @@ bin/
 moteur/target/
 *.tar.gz
 
+# Dépendances Rust
+moteur/Cargo.lock
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
 # OS
 .DS_Store
 Thumbs.db
