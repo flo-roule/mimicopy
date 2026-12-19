@@ -1,0 +1,137 @@
+//! mimicopy-moteur : copie, déplacement et revérification de fichiers
+//! avec contrôle d'intégrité par empreinte.
+//!
+//! Utilisation :
+//!   mimicopy-moteur copier   --vers DOSSIER [options] [--] SOURCE...
+//!   mimicopy-moteur deplacer --vers DOSSIER [options] [--] SOURCE...
+//!   mimicopy-moteur verifier [--attendu FICHIER] [--] CHEMIN...
+//!
+//! Options :
+//!   --conflit demander|intelligent|ignorer|recent|ecraser|renommer  (défaut : demander)
+//!                           intelligent : compare le fichier présent ; identique → rien,
+//!                           copie interrompue → reprise, copie abîmée → recopie
+//!   --conflit-different X   pour « intelligent », fichiers vraiment différents
+//!                           (ignorer|recent|ecraser|renommer, défaut : renommer)
+//!   --algo b2|sha256        empreinte (défaut : b2 = BLAKE2b-512)
+//!   --essais N              nouvelles copies si l'empreinte diffère (défaut : 2)
+//!   --strict                relit depuis le disque et non depuis le cache
+//!   --miroir                supprime de la destination ce qui n'est plus dans la source
+//!   --miroir-confirme       sans demander confirmation (sinon : question)
+//!   --exclure MOTIF         nom de fichier à ignorer (* et ?), répétable
+//!   --limite OCTETS         débit maximum par seconde (0 = illimité)
+//!   --fils N                fichiers traités en parallèle (défaut : automatique)
+//!   --fichier-empreintes    écrit empreintes-ID.ALGO dans la destination
+//!   --historique DOSSIER    où enregistrer l'historique
+//!   --id ID                 identifiant de l'opération
+//!   --liste FICHIER         paires « source<TAB>destination » à copier
+//!   --attente-reseau S      attente maximale d'une reconnexion (défaut : 600)
+//!
+//! Sortie : un événement JSON par ligne. Entrée : commandes « pause »,
+//! « reprendre », « annuler », « limite N », « conflit X », « miroir oui|non ».
+
+mod empreinte;
+mod etat;
+mod json;
+mod operation;
+mod systeme;
+
+use empreinte::Algo;
+use operation::{Config, Mode};
+use std::path::PathBuf;
+
+fn aide() -> ! {
+    let texte = include_str!("main.rs");
+    for l in texte.lines().take_while(|l| l.starts_with("//!")) {
+        println!("{}", l.trim_start_matches("//!").strip_prefix(' ').unwrap_or(""));
+    }
+    std::process::exit(0)
+}
+
+fn sortir(msg: &str) -> ! {
+    eprintln!("mimicopy-moteur : {}", msg);
+    std::process::exit(64)
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mode = match args.next().as_deref() {
+        Some("copier") => Mode::Copier,
+        Some("deplacer") => Mode::Deplacer,
+        Some("verifier") => Mode::Verifier,
+        Some("--version") => {
+            println!("mimicopy-moteur {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => aide(),
+    };
+    let donnees = std::env::var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share"));
+    let mut cfg = Config {
+        mode,
+        dest: PathBuf::new(),
+        sources: Vec::new(),
+        conflit: "demander".into(),
+        conflit_different: "renommer".into(),
+        algo: Algo::B2,
+        essais: 2,
+        strict: false,
+        miroir: false,
+        miroir_confirme: false,
+        exclusions: Vec::new(),
+        limite: 0,
+        fils: 0,
+        fichier_empreintes: false,
+        historique: donnees.join("mimicopy/historique"),
+        id: format!("{}-{}", etat::maintenant(), std::process::id()),
+        liste: None,
+        attendu: None,
+        attente_max: 600,
+        tampon: 1 << 20,
+    };
+    let mut fin_options = false;
+    while let Some(a) = args.next() {
+        if fin_options || !a.starts_with("--") {
+            cfg.sources.push(PathBuf::from(a));
+            continue;
+        }
+        let mut valeur = || args.next().unwrap_or_else(|| sortir(&format!("valeur manquante pour {}", a)));
+        match a.as_str() {
+            "--" => fin_options = true,
+            "--vers" => cfg.dest = PathBuf::from(valeur()),
+            "--conflit" => cfg.conflit = valeur(),
+            "--conflit-different" => cfg.conflit_different = valeur(),
+            "--algo" => cfg.algo = Algo::depuis(&valeur()).unwrap_or_else(|| sortir("algorithme inconnu (b2 ou sha256)")),
+            "--essais" => cfg.essais = valeur().parse().unwrap_or(2),
+            "--strict" => cfg.strict = true,
+            "--miroir" => cfg.miroir = true,
+            "--miroir-confirme" => {
+                cfg.miroir = true;
+                cfg.miroir_confirme = true
+            }
+            "--exclure" => cfg.exclusions.push(valeur()),
+            "--limite" => cfg.limite = valeur().parse().unwrap_or(0),
+            "--fils" => cfg.fils = valeur().parse().unwrap_or(0),
+            "--fichier-empreintes" => cfg.fichier_empreintes = true,
+            "--historique" => cfg.historique = PathBuf::from(valeur()),
+            "--id" => cfg.id = valeur(),
+            "--liste" => cfg.liste = Some(PathBuf::from(valeur())),
+            "--attendu" => cfg.attendu = Some(PathBuf::from(valeur())),
+            "--attente-reseau" => cfg.attente_max = valeur().parse().unwrap_or(600),
+            "--aide" | "--help" => aide(),
+            _ => sortir(&format!("option inconnue : {}", a)),
+        }
+    }
+    if cfg.id.contains('/') || cfg.id.starts_with('.') {
+        sortir("identifiant invalide");
+    }
+    if mode != Mode::Verifier && cfg.dest.as_os_str().is_empty() {
+        sortir("--vers DOSSIER est obligatoire");
+    }
+    if cfg.sources.is_empty() && cfg.liste.is_none() && cfg.attendu.is_none() {
+        sortir("aucune source");
+    }
+    let sources: Vec<PathBuf> = cfg.sources.iter().map(|s| std::path::absolute(s).unwrap_or_else(|_| s.clone())).collect();
+    cfg.sources = sources;
+    std::process::exit(operation::executer(cfg));
+}
