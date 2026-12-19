@@ -1,0 +1,32 @@
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+    "E",      # erreurs pycodestyle
+    "F",      # pyflakes
+    "W",      # avertissements pycodestyle
+    "I",      # tri des imports
+    "UP",     # modernisation syntaxe Python
+    "B",      # bugbear (bugs probables)
+    "SIM",    # simplifications
+    "RUF",    # règles Ruff spécifiques
+]
+ignore = [
+    "E501",    # ligne trop longue (géré par line-length, code existant)
+    "E741",    # variables l/O/I ambiguës (style du code existant)
+    "BLE001",  # catch Exception trop large (volontaire dans ce code)
+    "SIM105",  # contextlib.suppress (style try/except/pass volontaire)
+    "SIM114",  # branches if identiques (lisibilité volontaire)
+    "SIM115",  # open sans context manager (fichiers de config long-lived)
+    "ISC004",  # concaténation implicite (style volontaire dans les listes)
+    "RUF100",  # noqa inutilisés (présents pour d'autres linters)
+    "EXE001",  # shebang sans executable (fichiers importés, pas exécutés)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F841"]
+
+[tool.bandit]
+# Config bandit : voir .bandit pour les skips

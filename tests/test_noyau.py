@@ -1,10 +1,10 @@
 """Tests unitaires pour le noyau Python de Mimicopy (cs_noyau.py)."""
 
-import unittest
-import tempfile
-import os
 import json
+import os
 import sys
+import tempfile
+import unittest
 
 # Ajouter le dossier app au path pour importer cs_noyau
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
@@ -45,7 +45,7 @@ class TestChemins(unittest.TestCase):
         self.assertIn("mimicopy", CONFIG_DIR)
 
     def test_historique_dans_donnees(self):
-        from cs_noyau import HISTORIQUE, DONNEES
+        from cs_noyau import DONNEES, HISTORIQUE
         self.assertTrue(HISTORIQUE.startswith(DONNEES))
 
 

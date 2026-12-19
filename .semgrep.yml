@@ -1,0 +1,125 @@
+rules:
+  # === Règles Python ===
+  - id: python-shell-injection
+    pattern: |
+      subprocess.$METHOD(..., shell=True, ...)
+    message: "Injection shell possible : subprocess avec shell=True. Préférez une liste d'arguments."
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python]
+
+  - id: python-eval-usage
+    pattern: eval(...)
+    message: "Usage de eval() détecté : risque d'exécution de code arbitraire."
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+
+  - id: python-exec-usage
+    pattern: exec(...)
+    message: "Usage de exec() détecté : risque d'exécution de code arbitraire."
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+
+  - id: python-pickle-untrusted
+    pattern: pickle.load(...)
+    message: "Désérialisation pickle : ne pas utiliser sur des données non fiables."
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+
+  - id: python-hashlib-md5-sha1
+    patterns:
+      - pattern: hashlib.$ALGO(...)
+      - metavariable-regex:
+          metavariable: $ALGO
+          regex: ^(md5|sha1)$
+    message: "Fonction de hachage faible ($ALGO) : préférez BLAKE2b ou SHA-256."
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+
+  - id: python-hardcoded-password
+    patterns:
+      - pattern: |
+          $VAR = "..."
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: .*(?i)(password|passwd|secret|token|api_key|apikey).*
+    message: "Mot de passe / secret potentiellement codé en dur."
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+
+  - id: python-jinja-autoescape
+    pattern: |
+      jinja2.Environment(...)
+    pattern-not: |
+      jinja2.Environment(..., autoescape=True, ...)
+    message: "Environnement Jinja2 sans autoescape : risque XSS."
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+
+  # === Règles Rust ===
+  - id: rust-unwrap-used
+    patterns:
+      - pattern: $X.unwrap()
+      # lock().unwrap() sur un mutex est idiomatique en Rust (poison = bug déjà grave)
+      - pattern-not: $M.lock().unwrap()
+      - pattern-not: $M.lock().unwrap().clone()
+    message: "Usage de unwrap() : préférez une gestion d'erreur explicite (?, match, if let)."
+    languages: [rust]
+    severity: WARNING
+    metadata:
+      category: quality
+    paths:
+      include:
+        - moteur/src/
+      exclude:
+        - moteur/src/empreinte.rs
+
+  - id: rust-unsafe-block
+    pattern: unsafe { ... }
+    message: "Bloc unsafe détecté : vérifier que les invariants de sécurité sont documentés."
+    languages: [rust]
+    severity: WARNING
+    metadata:
+      category: security
+    paths:
+      exclude:
+        # Appels système bas niveau (setxattr, syncfs, posix_fadvise…) :
+        # unsafe nécessaire et documenté dans ce fichier.
+        - moteur/src/systeme.rs
+
+  - id: rust-cmd-shell
+    patterns:
+      - pattern: |
+          std::process::Command::new("sh")
+      - pattern: |
+          std::process::Command::new("bash")
+    message: "Invocation de shell détectée : risque d'injection de commande."
+    languages: [rust]
+    severity: ERROR
+    metadata:
+      category: security
+
+  # === Règles générales ===
+  - id: generic-api-key
+    patterns:
+      - pattern-regex: |
+          (?i)(api[_-]?key|apikey|secret[_-]?key)\s*[:=]\s*["'][A-Za-z0-9_\-]{16,}["']
+    message: "Clé API / secret potentiel détecté."
+    languages: [generic]
+    severity: ERROR
+    metadata:
+      category: security
