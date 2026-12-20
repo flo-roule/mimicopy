@@ -190,7 +190,7 @@ if [[ "$OPTION" == "--desinstaller" ]]; then
   rm -f -- "$EXT/mimicopy_nautilus.py" "$APPS/$DESKTOP_ID.desktop"
   for t in "${TAILLES[@]}"; do rm -f -- "$HICOLOR/${t}x${t}/apps/mimicopy.png"; done
   rm -f -- "$AUTOSTART/mimicopy-icone.desktop"
-  rm -f -- "$LIB/cs_app.py" "$LIB/cs_noyau.py" "$LIB/cs_icone.py" "$LIB/mimicopy-moteur" "$LIB/mimicopy-logo.png"
+  rm -f -- "$LIB/cs_app.py" "$LIB/cs_noyau.py" "$LIB/cs_icone.py" "$LIB/mimicopy-moteur" "$LIB/mimicopy-logo.png" "$LIB/versions.md" "$LIB/LICENSE"
   rm -rf -- "$LIB/__pycache__"
   rmdir -- "$LIB" 2>/dev/null || true
   retirer_anciennes
@@ -227,6 +227,8 @@ retirer_anciennes
 install -m 755 "$MOTEUR" "$LIB/mimicopy-moteur"
 install -m 644 "$ICI/app/cs_noyau.py" "$ICI/app/cs_app.py" "$ICI/app/cs_icone.py" "$LIB/"
 install -m 644 "$ICI/data/mimicopy-logo.png" "$LIB/mimicopy-logo.png"
+install -m 644 "$ICI/docs/versions.md" "$LIB/versions.md"
+install -m 644 "$ICI/LICENSE" "$LIB/LICENSE"
 for t in "${TAILLES[@]}"; do
   mkdir -p "$HICOLOR/${t}x${t}/apps"
   install -m 644 "$ICI/data/icons/mimicopy-$t.png" "$HICOLOR/${t}x${t}/apps/mimicopy.png"

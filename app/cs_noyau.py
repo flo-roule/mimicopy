@@ -7,6 +7,7 @@ Ce module n'importe pas GTK : il est testable seul.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,8 @@ DONNEES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/
 HISTORIQUE = os.path.join(DONNEES, "historique")
 ETAT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", NOM, "etat.json")
 LOGO = os.path.join(DOSSIER_LIB, "mimicopy-logo.png")
+VERSIONS = os.path.join(DOSSIER_LIB, "versions.md")
+LICENCE = os.path.join(DOSSIER_LIB, "LICENSE")
 VERSION = "2.1"
 
 
@@ -181,6 +184,92 @@ def fmt_duree(s):
 
 def fmt_date(t):
     return time.strftime("%d/%m/%Y %H:%M", time.localtime(t)) if t else "—"
+
+
+# --------------------------------------------------------- notes de version --
+
+_TITRE_NOTE = re.compile(r"^##\s+(.+?)\s*$")
+_NUM_VERSION = re.compile(r"^(\d+(?:\.\d+)*)")
+
+
+def _tuple_version(texte):
+    """Tuple d'entiers du numéro en tête de texte (« 2.1 » → (2, 1)), ou None."""
+    m = _NUM_VERSION.match(texte or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def analyser_notes_version(texte, version_courante=None):
+    """Analyse les notes de version (sous-ensemble markdown sobre, sans GTK).
+
+    Format (documenté dans docs/versions.md) : une section par version,
+    introduite par une ligne « ## <titre> » dont le titre commence par le
+    numéro de version (ex. « ## 2.1 » ou « ## 2.2 (en préparation) ») ; le
+    contenu suit en paragraphes et listes à puces (« - » est affiché « • »).
+    Tout ce qui précède le premier titre de version est ignoré.
+
+    Retourne une liste de dicts {"titre", "version", "contenu", "courante"}
+    triée de la plus récente à la plus ancienne (tri numérique, pas
+    alphabétique : 2.10 avant 2.9). « version » est le tuple d'entiers du
+    numéro (None si le titre n'en a pas, ces sections vont en fin de liste) ;
+    « courante » vaut True pour la section dont le numéro égale
+    version_courante (VERSION par défaut). Texte vide ou sans titre de
+    version : liste vide.
+    """
+    if version_courante is None:
+        version_courante = VERSION
+    courante = _tuple_version(version_courante)
+    sections = []
+    for ligne in (texte or "").splitlines():
+        m = _TITRE_NOTE.match(ligne)
+        if m:
+            sections.append({"titre": m.group(1), "lignes": []})
+        elif sections:
+            sections[-1]["lignes"].append(ligne)
+    notes = []
+    for s in sections:
+        version = _tuple_version(s["titre"])
+        lignes = [("• " + l[2:]) if l.startswith("- ") else l for l in s["lignes"]]
+        notes.append({
+            "titre": s["titre"],
+            "version": version,
+            "contenu": "\n".join(lignes).strip("\n"),
+            "courante": version is not None and version == courante,
+        })
+    # Tri stable : à numéro égal, l'ordre du fichier est conservé.
+    notes.sort(key=lambda n: n["version"] or (-1,), reverse=True)
+    return notes
+
+
+def charger_notes_version(chemin=None):
+    """Lit le fichier de notes de version et l'analyse (voir analyser_notes_version).
+
+    Fichier absent, illisible ou sans titre de version exploitable : liste
+    vide, sans exception (repli sobre ; l'interface affiche un message).
+    """
+    if chemin is None:
+        chemin = VERSIONS
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            texte = f.read()
+    except (OSError, UnicodeError):
+        return []
+    return analyser_notes_version(texte)
+
+
+def charger_licence(chemin=None):
+    """Texte complet de la licence (fichier LICENSE installé à côté de cs_app.py).
+
+    Fichier absent ou illisible : chaîne vide, sans exception (repli sobre ;
+    l'interface affiche un message). Le texte n'est pas embarqué dans le code :
+    il suit le fichier LICENSE de la racine du dépôt, installé par installer.sh.
+    """
+    if chemin is None:
+        chemin = LICENCE
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeError):
+        return ""
 
 
 PHASES = {

@@ -25,7 +25,11 @@ sont repris.
 - **Clic droit dans un espace vide d'un dossier** : « Coller avec Mimicopy » colle
   ce que vous avez copié (Ctrl+C) ou coupé (Ctrl+X) dans Fichiers.
 - **Icône de la barre du haut** : avancement, copies en cours, « Coller les éléments
-  copiés… », historique, préférences.
+  copiés… », historique, préférences, notes de version.
+- **Notes de version** : les évolutions version par version sont consultables dans
+  l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
+  le menu de l'icône (« Notes de version ») ou la commande `mimicopy --notes-version`.
+  La version installée y est mise en évidence.
 - **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier`).
 
 Toutes les opérations passent par une **file d'attente** et s'exécutent l'une après

@@ -4,7 +4,7 @@
   mimicopy copier   [--vers DOSSIER] [--miroir] FICHIER...
   mimicopy deplacer [--vers DOSSIER] FICHIER...
   mimicopy verifier CHEMIN...
-  mimicopy --file | --historique | --preferences | --coller | --a-propos
+  mimicopy --file | --historique | --preferences | --coller | --a-propos | --notes-version
 
 Une seule instance tourne : les lancements suivants lui transmettent leur
 demande, qui rejoint la file d'attente (les opérations s'enchaînent).
@@ -69,6 +69,18 @@ def marges(w, m=18):
     w.set_margin_start(m)
     w.set_margin_end(m)
     return w
+
+
+def fermer_sur_echap(fenetre):
+    """Ferme la fenêtre sur Échap (navigation clavier, fenêtres sobles)."""
+    def touche(_c, key, _code, _state):
+        if key == Gdk.KEY_Escape:
+            fenetre.destroy()
+            return True
+        return False
+    cle = Gtk.EventControllerKey()
+    cle.connect("key-pressed", touche)
+    fenetre.add_controller(cle)
 
 
 def ouvrir(chemin):
@@ -938,6 +950,7 @@ class FenetreHistorique(Gtk.ApplicationWindow):
 class FenetrePreferences(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Préférences — Mimicopy")
+        self.app = app
         self.set_default_size(620, 720)
         self.cfg = N.charger_config()
         sw = Gtk.ScrolledWindow()
@@ -995,7 +1008,7 @@ class FenetrePreferences(Gtk.ApplicationWindow):
         ho.connect("clicked", lambda *_: (os.makedirs(N.HISTORIQUE, exist_ok=True), ouvrir(N.HISTORIQUE)))
         self.b.append(ho)
         ap = Gtk.Button(label="À propos de Mimicopy", halign=Gtk.Align.START, margin_top=16)
-        ap.connect("clicked", lambda *_: a_propos(self))
+        ap.connect("clicked", lambda *_: self.app.afficher_a_propos(self))
         self.b.append(ap)
 
     def maj(self, cle, valeur):
@@ -1095,22 +1108,115 @@ class FenetrePreferences(Gtk.ApplicationWindow):
                 pass
 
 
-def a_propos(parent=None):
-    d = Gtk.AboutDialog(transient_for=parent, modal=parent is not None)
-    d.set_program_name("Mimicopy")
-    d.set_version(N.VERSION)
-    d.set_comments("Copies et déplacements vérifiés par empreinte : file d'attente, reprise des copies "
-                   "interrompues, revérification et historique.")
-    if os.path.exists(N.LOGO):
-        try:
-            d.set_logo(Gdk.Texture.new_from_filename(N.LOGO))
-        except GLib.Error:
-            d.set_logo_icon_name(ICONE)
-    else:
-        d.set_logo_icon_name(ICONE)
-    d.set_license_type(Gtk.License.MIT_X11)
-    d.present()
-    return d
+# ------------------------------------------------------- notes de version --
+
+class FenetreNotesVersion(Gtk.ApplicationWindow):
+    """Évolutions version par version, de la plus récente à la plus ancienne,
+    avec la version installée mise en évidence. Le contenu vient de
+    docs/versions.md (installé à côté de cs_app.py, lu par cs_noyau) ; s'il
+    est absent ou illisible, un message sobre est affiché. Aucune couleur en
+    dur : les classes CSS existantes suivent le thème clair/sombre."""
+
+    def __init__(self, app):
+        super().__init__(application=app, title="Notes de version — Mimicopy")
+        self.set_default_size(580, 640)
+        sw = Gtk.ScrolledWindow()
+        self.set_child(sw)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16), 20)
+        sw.set_child(b)
+        notes = N.charger_notes_version()
+        if not notes:
+            b.append(lbl("Les notes de version sont indisponibles : le fichier "
+                         "versions.md est absent ou illisible.", "dim-label", wrap=True))
+        for n in notes:
+            section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            if n["courante"]:
+                # cadre sobre qui suit le thème (border en currentColor)
+                section.add_css_class("cs-carte")
+            tete = Gtk.Box(spacing=10)
+            tete.append(lbl(n["titre"], "heading"))
+            if n["courante"]:
+                badge = lbl("Version installée", "dim-label caption")
+                badge.set_valign(Gtk.Align.CENTER)
+                tete.append(badge)
+            section.append(tete)
+            if n["contenu"]:
+                section.append(lbl(n["contenu"], wrap=True, selectable=True))
+            b.append(section)
+        # Clavier : Échap ferme la fenêtre (les labels sélectionnables se
+        # parcourent au Tab et le défilement se fait aux flèches).
+        fermer_sur_echap(self)
+
+
+class FenetreLicence(Gtk.ApplicationWindow):
+    """Texte complet de la licence (fichier LICENSE installé à côté de
+    cs_app.py, lu par cs_noyau) ; repli sobre s'il est absent ou illisible.
+    Même pattern que FenetreNotesVersion : défilement, texte sélectionnable,
+    Échap, aucune couleur en dur."""
+
+    def __init__(self, app, parent=None):
+        super().__init__(application=app, title="Licence — Mimicopy")
+        if parent is not None:
+            self.set_transient_for(parent)
+        self.set_default_size(580, 640)
+        sw = Gtk.ScrolledWindow()
+        self.set_child(sw)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 20)
+        sw.set_child(b)
+        texte = N.charger_licence()
+        if texte:
+            b.append(lbl(texte, wrap=True, selectable=True))
+        else:
+            b.append(lbl("Le texte de la licence est indisponible : le fichier "
+                         "LICENSE est absent ou illisible.", "dim-label", wrap=True))
+        fermer_sur_echap(self)
+
+
+class FenetreAPropos(Gtk.ApplicationWindow):
+    """À propos : version installée et accès aux notes de version."""
+
+    def __init__(self, app, parent=None):
+        super().__init__(application=app, title="À propos de Mimicopy")
+        if parent is not None:
+            self.set_transient_for(parent)
+            self.set_modal(True)
+        self.set_default_size(440, -1)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 24)
+        self.set_child(b)
+        tete = Gtk.Box(spacing=14)
+        image = None
+        if os.path.exists(N.LOGO):
+            try:
+                image = Gtk.Image.new_from_file(N.LOGO)
+            except GLib.Error:
+                image = None
+        if image is None:
+            image = Gtk.Image.new_from_icon_name(ICONE)
+        image.set_pixel_size(64)
+        tete.append(image)
+        texte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                        valign=Gtk.Align.CENTER)
+        texte.append(lbl("Mimicopy", "cs-titre"))
+        texte.append(lbl(f"Version {N.VERSION}", "dim-label"))
+        tete.append(texte)
+        b.append(tete)
+        b.append(lbl("Copies et déplacements vérifiés par empreinte : file d'attente, "
+                     "reprise des copies interrompues, revérification et historique.",
+                     wrap=True))
+        b.append(lbl("Licence MIT", "dim-label caption"))
+        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        licence = Gtk.Button(label="Licence")
+        licence.connect("clicked", lambda *_: FenetreLicence(app, self).present())
+        bb.append(licence)
+        nouveautes = Gtk.Button(label="Voir les nouveautés")
+        nouveautes.connect("clicked", lambda *_: app.afficher_notes_version())
+        bb.append(nouveautes)
+        fermer = Gtk.Button(label="Fermer")
+        fermer.connect("clicked", lambda *_: self.destroy())
+        bb.append(fermer)
+        b.append(bb)
+        self.set_default_widget(nouveautes)
+        fermer_sur_echap(self)
 
 
 # ----------------------------------------------------------- application --
@@ -1122,6 +1228,7 @@ class Application(Gtk.Application):
         self.principale = None
         self.historique = None
         self.preferences = None
+        self.notes_version = None
         self.retenue = False
 
     def do_startup(self):
@@ -1135,7 +1242,8 @@ class Application(Gtk.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         for nom, f in (("file", lambda *_: self.afficher_principale()),
                        ("historique", lambda *_: self.afficher_historique()),
-                       ("preferences", lambda *_: self.afficher_preferences())):
+                       ("preferences", lambda *_: self.afficher_preferences()),
+                       ("notes-version", lambda *_: self.afficher_notes_version())):
             a = Gio.SimpleAction.new(nom, None)
             a.connect("activate", f)
             self.add_action(a)
@@ -1157,8 +1265,10 @@ class Application(Gtk.Application):
             self.afficher_preferences()
             return 0
         if args[0] == "--a-propos":
-            d = a_propos()
-            d.set_application(self)
+            self.afficher_a_propos()
+            return 0
+        if args[0] == "--notes-version":
+            self.afficher_notes_version()
             return 0
         if args[0] == "--coller":
             dest = args[2] if len(args) > 2 and args[1] == "--vers" else None
@@ -1270,6 +1380,15 @@ class Application(Gtk.Application):
             self.preferences = FenetrePreferences(self)
             self.preferences.connect("destroy", lambda *_: setattr(self, "preferences", None))
         self.preferences.present()
+
+    def afficher_notes_version(self):
+        if not self.notes_version:
+            self.notes_version = FenetreNotesVersion(self)
+            self.notes_version.connect("destroy", lambda *_: setattr(self, "notes_version", None))
+        self.notes_version.present()
+
+    def afficher_a_propos(self, parent=None):
+        FenetreAPropos(self, parent).present()
 
 
 def main():

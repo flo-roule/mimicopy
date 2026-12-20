@@ -81,6 +81,7 @@ class Icone:
             m.append(Gtk.SeparatorMenuItem())
         self.item(m, "Historique", lambda: lancer("--historique"))
         self.item(m, "Préférences", lambda: lancer("--preferences"))
+        self.item(m, "Notes de version", lambda: lancer("--notes-version"))
         self.item(m, "À propos de Mimicopy", lambda: lancer("--a-propos"))
         m.append(Gtk.SeparatorMenuItem())
         self.item(m, "Masquer l'icône", Gtk.main_quit)

@@ -138,6 +138,11 @@ class TestInstaller(unittest.TestCase):
                 self.projet / dossier,
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
+        # Lot 5 : installer.sh installe docs/versions.md dans $LIB/versions.md.
+        (self.projet / "docs").mkdir()
+        shutil.copy2(RACINE / "docs" / "versions.md", self.projet / "docs" / "versions.md")
+        # Revue lot 5 : installer.sh installe aussi LICENSE dans $LIB/LICENSE.
+        shutil.copy2(RACINE / "LICENSE", self.projet / "LICENSE")
         # Moteur factice : répond à --version pour éviter toute compilation.
         (self.projet / "bin").mkdir()
         moteur = self.projet / "bin" / "mimicopy-moteur"
@@ -274,6 +279,29 @@ class TestInstaller(unittest.TestCase):
         self.assertEqual(code, 1, sortie)
         self.assertIn("GTK 4 pour Python est indispensable", sortie)
         self.assertFalse(self._installe())
+
+    def test_notes_de_version_installees_puis_retirees(self):
+        """Lot 5 : docs/versions.md est installé dans $LIB/versions.md (lu par
+        cs_noyau.VERSIONS, à côté de cs_app.py) et retiré à la désinstallation."""
+        code, sortie = self._lancer(paquets=REQUIS + OPTIONS)
+        self.assertEqual(code, 0, sortie)
+        lib = self.home / ".local" / "lib" / "mimicopy"
+        self.assertTrue((lib / "versions.md").is_file())
+        code, sortie = self._lancer("--desinstaller", paquets=REQUIS + OPTIONS)
+        self.assertEqual(code, 0, sortie)
+        self.assertFalse((lib / "versions.md").exists())
+
+    def test_licence_installee_puis_retiree(self):
+        """Revue lot 5 : le texte complet de la licence (LICENSE de la racine,
+        lu par cs_noyau.LICENCE) est installé dans $LIB/LICENSE et retiré à la
+        désinstallation — l'ancien Gtk.AboutDialog donnait accès à ce texte."""
+        code, sortie = self._lancer(paquets=REQUIS + OPTIONS)
+        self.assertEqual(code, 0, sortie)
+        lib = self.home / ".local" / "lib" / "mimicopy"
+        self.assertTrue((lib / "LICENSE").is_file())
+        code, sortie = self._lancer("--desinstaller", paquets=REQUIS + OPTIONS)
+        self.assertEqual(code, 0, sortie)
+        self.assertFalse((lib / "LICENSE").exists())
 
 
 if __name__ == "__main__":

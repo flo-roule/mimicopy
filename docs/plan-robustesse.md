@@ -114,6 +114,15 @@ en exclusif, verifier en partagé, attente visible et annulable. Critères et
 limites : `plan-lot4-verrou.md` (critères cochés, constat de réalisation,
 choix de conception et questions ouvertes pour la revue).
 
+## Lot 5 — Notes de version dans l'application
+
+**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
+non commité à dessein). Effort : M. Conception validée par l'utilisateur :
+fenêtre dédiée « Notes de version » + fenêtre « À propos » enrichie (bouton
+« Voir les nouveautés »), pas d'affichage automatique ; entrée du menu de
+l'icône et commande `mimicopy --notes-version`. Source : `docs/versions.md`
+installé dans `$LIB/versions.md`, parsé sans GTK dans `cs_noyau.py`.
+Critères, format du fichier et journal : `plan-lot5-notes-version.md`.
 
 ## Journal
 
@@ -121,3 +130,4 @@ choix de conception et questions ouvertes pour la revue).
 - [x] Lot 2 terminé, vérifié et revu à froid (6 sous-lots, chacun revu à froid).
 - [x] Lot 3 terminé, vérifié et revu à froid (4 sous-lots, chacun revu à froid).
 - [ ] Lot 4 terminé, vérifié et revu à froid.
+- [ ] Lot 5 terminé, vérifié et revu à froid.
