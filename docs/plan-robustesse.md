@@ -79,7 +79,9 @@ Limites restantes :
 
 ## Lot 2 — Fiabiliser les résultats et la file Python
 
-**Statut : à faire.** Effort : M.
+**Statut : terminé** (branche `vibe/lots-2-3-robustesse`, commits `fc35ff0` à
+`eecf087`). Effort : M. Détail, critères cochés, arbitrages et restes à arbitrer :
+`plan-lots-2-3-detaille.md` (sections 2.1 à 2.6).
 
 - Propager les erreurs de planification, de lecture et de nettoyage aux événements et
   aux codes de retour.
@@ -89,7 +91,9 @@ Limites restantes :
 
 ## Lot 3 — Verrouiller la qualité et la livraison
 
-**Statut : à faire.** Effort : M.
+**Statut : terminé** (même branche, commits `2873828`/`0297aee`, `e23d3b3`,
+`3979cf6`, `da42854`). Effort : M. Détail et arbitrages :
+`plan-lots-2-3-detaille.md` (sections 3.1 à 3.4).
 
 - Isoler tous les tests avec `HOME`/`XDG_*` temporaires.
 - Couvrir déplacement, miroir, conflits, reprise, annulation et corruption à taille/date
@@ -101,5 +105,5 @@ Limites restantes :
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
-- [ ] Lot 2 terminé, vérifié et revu à froid.
-- [ ] Lot 3 terminé, vérifié et revu à froid.
+- [x] Lot 2 terminé, vérifié et revu à froid (6 sous-lots, chacun revu à froid).
+- [x] Lot 3 terminé, vérifié et revu à froid (4 sous-lots, chacun revu à froid).
