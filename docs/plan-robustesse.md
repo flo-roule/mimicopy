@@ -102,8 +102,18 @@ Limites restantes :
 - Échouer l'installation si les dépendances indispensables restent absentes et documenter
   la construction reproductible du binaire distribué.
 
+
+## Lot 4 — Verrou interprocessus
+
+**Statut : en cours.** Effort : L. Conception validée par l'utilisateur :
+verrou par destination (flock, zero dépendance via extern "C"), copie/déplacement
+en exclusif, verifier en partagé, attente visible et annulable. Critères et
+limites : `plan-lot4-verrou.md`.
+
+
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
 - [x] Lot 2 terminé, vérifié et revu à froid (6 sous-lots, chacun revu à froid).
 - [x] Lot 3 terminé, vérifié et revu à froid (4 sous-lots, chacun revu à froid).
+- [ ] Lot 4 terminé, vérifié et revu à froid.
