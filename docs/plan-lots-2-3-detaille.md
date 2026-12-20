@@ -1,0 +1,293 @@
+# Plan détaillé — Lots 2 et 3 de robustesse
+
+Base : `bd65c78` (`origin/main`, lot 1 mergé via PR #4). Branche de travail :
+`vibe/lots-2-3-robustesse` (worktree isolé). Ce document détaille les critères
+d'acceptation testables pour chaque point des lots 2 et 3 du `plan-robustesse.md`.
+
+Effort relatif : S = localisé, M = plusieurs fonctions, L = logique métier délicate.
+
+Décisions validées par l'utilisateur (2026-12-20) :
+- Lot 2.5 : format **JSON Lines** (option A), avec rétrocompatibilité TAB + avertissement.
+- Lot 2.6 : **refus explicite** de `--liste --conflit demander` (option A, code 64).
+- Lot 3.3 : `cargo fmt` global dans un commit dédié **avant** de rendre le format bloquant.
+
+---
+
+## LOT 2 — Fiabiliser les résultats et la file Python
+
+**Effort global : M.** Fichiers touchés : `moteur/src/operation.rs`, `moteur/src/etat.rs`,
+`moteur/src/main.rs`, `app/cs_noyau.py`, `tests/test_noyau.py`, `moteur/tests/` (nouveaux).
+
+### 2.1 — Propager les erreurs de planification aux codes de retour
+
+**Effort : S.**
+
+**Problème actuel :** dans `operation.rs:1638`, le code de retour final ne tient compte
+que de `plan.incomplets` et des états `echec_*`. Les `remarques` (ex: « Dossier illisible »,
+« Lien non copié ») ne remontent pas dans le code de retour. Une copie partielle avec des
+dossiers illisibles peut retourner `"ok"`.
+
+**Critères d'acceptation :**
+
+- [ ] Un dossier source illisible (permissions refusées) provoque un code de retour non nul
+      et un événement `"resultat": "erreurs"`.
+- [ ] Un lien symbolique non copié (destination ne gérant pas les liens) provoque un code
+      de retour non nul.
+- [ ] Une remarque de type « Fichier spécial ignoré » (fifo, socket) ne provoque **pas**
+      d'erreur (comportement volontaire).
+- [ ] Test Rust : `planification_incomplete.rs` — crée un dossier sans permission de lecture,
+      vérifie que le code de retour est 1 et que `"resultat"` vaut `"erreurs"`.
+
+**Fichiers :** `moteur/src/operation.rs` (fonction `executer`, fin), `moteur/tests/planification_incomplete.rs` (nouveau).
+
+### 2.2 — Distinguer les fichiers non vérifiés dans `verifier`
+
+**Effort : S.**
+
+**Problème actuel :** dans `operation.rs:1793`, `verifier()` ne compte que `corrompu` et
+`illisible` comme problèmes. Les états `modifie` (taille/date changée) et `sans_empreinte`
+retournent un code 0 (« ok »), ce qui est trompeur : l'utilisateur croit que tout est vérifié.
+
+**Critères d'acceptation :**
+
+- [ ] Un fichier `modifie` (taille ou mtime différent de l'attribut enregistré) provoque un
+      code de retour non nul.
+- [ ] Un fichier `sans_empreinte` (pas d'attribut, pas d'entrée dans `--attendu`) provoque
+      un code de retour non nul.
+- [ ] Un chemin absent de l'`--attendu` mais présent sur disque est signalé.
+- [ ] Test Rust : `verifier_etats.rs` — copie un fichier, modifie sa taille, revérifie ;
+      vérifie code retour 1. Supprime l'attribut xattr, revérifie ; vérifie code retour 1.
+
+**Fichiers :** `moteur/src/operation.rs` (fonction `verifier`, fin), `moteur/tests/verifier_etats.rs` (nouveau).
+
+### 2.3 — Valider la configuration Python
+
+**Effort : S.**
+
+**Problème actuel :** `charger_config()` dans `cs_noyau.py:67` fusionne silencieusement le
+JSON lu avec les défauts sans valider les types. Une valeur `"essais": "deux"` (string au
+lieu de int) ou `"limite": -1` passerait jusqu'au moteur Rust qui planterait ou adopterait
+un comportement inattendu.
+
+**Critères d'acceptation :**
+
+- [ ] `charger_config()` valide chaque clé : type attendu, bornes (ex: `essais` ∈ [0, 10],
+      `limite` ≥ 0, `attente_reseau` ∈ [0, 14400]).
+- [ ] Une valeur invalide est remplacée par le défaut et une remarque est journalisée
+      (print sur stderr, pas de crash).
+- [ ] Les `favoris` non-strings sont filtrés (déjà fait) et les chemins invalides aussi.
+- [ ] Test Python : `test_noyau.py` — injecte un config.json avec des valeurs invalides,
+      vérifie que `charger_config()` retourne les défauts pour ces clés.
+
+**Fichiers :** `app/cs_noyau.py` (fonction `charger_config`), `tests/test_noyau.py`.
+
+### 2.4 — Garantir la libération de la file avec `try/finally`
+
+**Effort : S.**
+
+**Problème actuel :** dans `cs_noyau.py:448`, `File._travailler()` appelle `tache.executer(cfg)`
+puis `self._lancer_si_libre()`. Si `executer` lève une exception inattendue (autre que les
+`OSError` déjà catchées), `self._fil` reste non-None et la file est bloquée définitivement.
+
+**Critères d'acceptation :**
+
+- [ ] `_travailler()` enveloppe `tache.executer(cfg)` dans un `try/finally` qui garantit
+      `self._fil = None` et `self._lancer_si_libre()` dans tous les cas.
+- [ ] Une exception dans `executer` est catchée, journalisée, et marque la tâche en état
+      `"erreur"` avec un message explicite.
+- [ ] Test Python : simule une exception dans `Tache.executer` (mock), vérifie que la file
+      passe à la tâche suivante.
+
+**Fichiers :** `app/cs_noyau.py` (méthode `File._travailler`), `tests/test_noyau.py`.
+
+### 2.5 — Formats non ambigus pour `--liste` et `--attendu`
+
+**Effort : M.**
+
+**Problème actuel :** `--liste` attend `source<TAB>destination` par ligne ;
+`--attendu` attend `algo<TAB>hash<TAB>chemin`. Un chemin contenant un tab ou un newline
+cassait le parsing silencieusement.
+
+**Décision validée : option A — JSON Lines**, avec rétrocompatibilité de l'ancien format
+TAB (avertissement dans les `remarques`).
+
+**Critères d'acceptation :**
+
+- [ ] `--liste` accepte un fichier JSON Lines : `{"src": "...", "dst": "..."}` par ligne.
+- [ ] `--attendu` accepte un fichier JSON Lines : `{"algo": "b2", "hash": "...", "chemin": "..."}` par ligne.
+- [ ] L'ancien format TAB est encore accepté (rétrocompatibilité) avec un avertissement
+      dans les `remarques`.
+- [ ] Un chemin contenant un tab ou un newline est correctly parsé en JSON Lines.
+- [ ] Test Rust : `formats_lignes.rs` — écrit une liste JSON Lines avec un chemin contenant
+      `	` et `
+`, vérifie que la copie fonctionne.
+- [ ] `cs_noyau.py` : `tache_recopier_echecs` et `tache_reverifier` écrivent désormais du
+      JSON Lines au lieu de TAB.
+
+**Fichiers :** `moteur/src/operation.rs` (fonctions `lire_liste`, `verifier`), `app/cs_noyau.py`
+(fonctions `tache_recopier_echecs`, `tache_reverifier`), `moteur/tests/formats_lignes.rs` (nouveau).
+
+### 2.6 — Trancher le comportement de `--liste --conflit demander`
+
+**Effort : S.**
+
+**Problème actuel :** documenté dans les limites du lot 1 — `--liste --conflit demander`
+est silencieusement converti en `ignorer` car la question ne porte que sur les éléments
+top-level, pas sur les entrées de la liste.
+
+**Décision validée : option A — refus explicite** (code 64). Les options B (question par
+conflit) et C (simple documentation) sont écartées.
+
+**Critères d'acceptation :**
+
+- [ ] `--liste FICHIER --conflit demander` retourne une erreur explicite : code 64, message
+      « `--conflit demander` n'est pas supporté avec `--liste` ; utilisez `ignorer`,
+      `intelligent`, `recent`, `ecraser` ou `renomber` ».
+- [ ] Test Rust : vérifie que cette combinaison est refusée avant toute écriture.
+
+**Fichiers :** `moteur/src/main.rs` (validation des args), `moteur/tests/` (nouveau ou existant).
+
+---
+
+## LOT 3 — Verrouiller la qualité et la livraison
+
+**Effort global : M.** Fichiers touchés : `tools/check.sh`, `installer.sh`, `tests/integration.sh`,
+`moteur/tests/` (nouveaux), `README.md`, `.github/` ou équivalent CI (nouveau).
+
+### 3.1 — Isoler tous les tests avec `HOME`/`XDG_*` temporaires
+
+**Effort : M.**
+
+**Problème actuel :** les tests Rust utilisent des variables d'env `CS_TEST_*` en debug et
+écrivent dans le vrai `$HOME/.local/share/mimicopy/historique/`. Les tests Python ne sont
+pas isolés non plus.
+
+**Critères d'acceptation :**
+
+- [ ] Chaque test Rust utilise un `HOME` et `XDG_DATA_HOME` temporaire (via `tempfile::TempDir`
+      ou équivalent, passé en variable d'environnement au binaire de test).
+- [ ] `tools/check.sh` exporte `HOME` et `XDG_*` vers des répertoires temporaires avant de
+      lancer les tests.
+- [ ] Les tests Python (`test_noyau.py`) utilisent `tempfile.TemporaryDirectory` pour
+      `CONFIG_DIR`, `DONNEES`, `HISTORIQUE`.
+- [ ] Après `tools/check.sh`, aucun fichier résiduel dans le vrai `$HOME/.local/share/mimicopy/`.
+- [ ] Test de vérification : lancer `tools/check.sh` puis vérifier que `~/.local/share/mimicopy/`
+      ne contient aucun nouvel historique de test.
+
+**Fichiers :** `tools/check.sh`, `tests/test_noyau.py`, `moteur/tests/` (tous), `Cargo.toml`
+( dev-dependencies : `tempfile`).
+
+### 3.2 — Couvrir les scénarios métier manquants en tests d'intégration
+
+**Effort : M.**
+
+**Problème actuel :** `tests/integration.sh` ne couvre que 5 cas simples (copie, vérif,
+corruption, BLAKE2b, SHA-256). Manquent : déplacement, miroir, conflits, reprise, annulation.
+
+**Critères d'acceptation :**
+
+- [ ] **Déplacement** : copie puis suppression de la source ; vérifie que la source a disparu
+      et que la destination est vérifiée.
+- [ ] **Déplacement avec source modifiée** : modifie la source pendant la copie (via hook
+      `CS_TEST_*`), vérifie que l'original est conservé et que l'état est `echec_nettoyage`.
+- [ ] **Miroir** : destination avec un fichier en trop ; vérifie que le fichier est supprimé
+      après confirmation (ou avec `--miroir-confirme`).
+- [ ] **Miroir avec source incomplète** : dossier source illisible ; vérifie que rien n'est
+      supprimé de la destination.
+- [ ] **Conflit `renommer`** : deux sources avec le même nom ; vérifie que les deux sont
+      copiées avec des noms distincts.
+- [ ] **Reprise sur copie interrompue** : interrompt une copie (SIGKILL ou hook), relance,
+      vérifie que la copie reprend depuis le temporaire.
+- [ ] **Annulation** : lance une copie, envoie `annuler` sur stdin, vérifie code retour 2
+      et que les fichiers déjà vérifiés sont conservés.
+- [ ] **Corruption à taille/date identiques** : copie, modifie le contenu sans changer la
+      taille ni le mtime, revérifie ; vérifie que `corrompu` est détecté.
+- [ ] Chaque scénario est un bloc indépendant dans `tests/integration.sh` avec son propre
+      `mktemp -d` et cleanup.
+
+**Fichiers :** `tests/integration.sh` (extension massive), éventuellement hooks `CS_TEST_*`
+additionnels dans `moteur/src/operation.rs`.
+
+### 3.3 — Rendre les contrôles sécurité et format bloquants
+
+**Effort : S.**
+
+**Problème actuel :** dans `tools/check.sh`, plusieurs contrôles ne bloquent pas :
+- `cargo audit` : `|| echo "-- ignoré"`
+- `cargo fmt --check` : `|| echo "-- ignoré"`
+- `pip-audit` : `|| echo "-- ignoré"`
+- `gitleaks` : `--exit-code 0`
+
+**Critères d'acceptation :**
+
+- [ ] `cargo audit` bloque le pipeline si des vulnérabilités sont détectées (retrait du `||`).
+- [ ] `cargo fmt --check` bloque le pipeline si le code n'est pas formaté.
+- [ ] `gitleaks` utilise `--exit-code 1` (bloquant).
+- [ ] `pip-audit` bloque si un `requirements.txt` existe et des vulnérabilités sont trouvées.
+- [ ] Chaque échec affiche un message clair : « CORRECTION REQUISE : lancer `cargo fmt` »,
+      « Vulnerabilités détectées : voir détail ci-dessus », etc.
+- [ ] Le formatage de l'ancien code Rust est fait dans un commit dédié **avant** ce lot
+      (pour ne pas noyer les changements fonctionnels dans un reformatage massif).
+
+**Fichiers :** `tools/check.sh`. Commit préalable : `cargo fmt` sur tout le code Rust.
+
+### 3.4 — Installation stricte et construction reproductible
+
+**Effort : M.**
+
+**Problème actuel :** `installer.sh` continue même si des dépendances critiques manquent.
+La construction du binaire distribué n'est pas documentée.
+
+**Critères d'acceptation :**
+
+- [ ] `installer.sh` échoue (code non nul, message clair) si `python3-gi`, GTK 4 ou
+      `nautilus-python` sont absents et que l'utilisateur refuse de les installer.
+- [ ] `installer.sh --sans-dependances` affiche un avertissement explicite listant les
+      fonctionnalités qui ne marcheront pas.
+- [ ] Le README documente la construction reproductible : version de Rust requise,
+      commande exacte (`cargo build --release --locked`), vérification de la somme de
+      contrôle du binaire.
+- [ ] Un fichier `moteur/Cargo.lock` est commité (actuellement absent du repo ?
+      à vérifier) pour garantir des builds reproductibles.
+- [ ] Le pipeline CI (Testos ou autre) vérifie que le binaire compilé correspond à celui
+      distribué (même hash).
+
+**Fichiers :** `installer.sh`, `README.md`, `moteur/Cargo.lock` (à commiter si absent).
+
+---
+
+## Ordre d'exécution recommandé
+
+```
+Lot 2.1 (codes retour planification)     → S, rapide, sans dépendance
+Lot 2.2 (états verifier)                  → S, rapide, sans dépendance
+Lot 2.3 (validation config Python)        → S, rapide, sans dépendance
+Lot 2.4 (try/finally file Python)         → S, rapide, sans dépendance
+Lot 2.6 (tranche --liste --conflit)       → S, rapide, décision utilisateur requise
+Lot 2.5 (formats JSON Lines)              → M, plus gros morceau du lot 2
+Lot 3.3 (contrôles bloquants)             → S, nécessite un cargo fmt préalable
+Lot 3.1 (isolation tests)                 → M, transverse
+Lot 3.2 (scénarios intégration)           → M, gros morceau
+Lot 3.4 (installation stricte)            → M, documentation + script
+```
+
+Les lots 2.1 à 2.4 et 2.6 sont indépendants et peuvent être faits dans n'importe quel ordre.
+Le lot 2.5 (JSON Lines) touche les mêmes fichiers que 2.1 et 2.2 — à faire après eux.
+Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
+
+---
+
+## Journal
+
+- [x] Cadrage : worktree `vibe/lots-2-3-robustesse` créé depuis `bd65c78`, décisions
+      validées (JSON Lines, refus `--liste --conflit demander`, cargo fmt préalable).
+- [ ] Lot 2.1 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 2.2 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 2.3 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 2.4 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 2.5 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 2.6 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 3.1 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 3.2 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 3.3 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 3.4 terminé, vérifié, revu à froid et commité.
