@@ -82,8 +82,23 @@ ses fichiers : la revérification passe par l'historique.
   pas sur le serveur.
 - Après un arrêt brutal, une sauvegarde `.mimicopy-backup-*` peut rester dans le dossier.
   Elle contient l'ancienne version ; sa restauration ou sa suppression reste manuelle.
-- Ne lancez pas deux moteurs sur les mêmes destinations. La file de l'application est
-  séquentielle, mais deux processus externes ne partagent pas de verrou commun.
+- Deux moteurs se coordonnent désormais par un **verrou par destination** (flock) :
+  deux copies vers le même dossier ne s'exécutent pas en même temps — la seconde
+  attend, avec un affichage dédié dans l'interface — et une vérification attend la
+  fin d'une copie sur le même chemin (deux vérifications parallèles, elles, ne se
+  bloquent pas). Limites assumées :
+  - le verrou ne coordonne que les processus de la **même machine** ;
+  - les chevauchements **parent/enfant** ne sont pas détectés : copier vers
+    `/dest` et vérifier `/dest/fichier.txt` n'entrent pas en conflit. Cas
+    particulier : `verifier --attendu FICHIER` **sans argument** verrouille en
+    partagé les **fichiers** listés, alors que `copier` verrouille le **dossier**
+    `--vers` en exclusif — ces deux flux ne se coordonnent donc pas entre eux ;
+  - avec `--liste`, seul le dossier `--vers` est verrouillé : des destinations
+    arbitraires hors de ce dossier (chemins absolus de la liste) ne sont pas
+    coordonnées entre processus ;
+  - pendant la question « miroir » (confirmation des suppressions), le verrou
+    exclusif de la destination **reste tenu** : les autres opérations sur cette
+    destination attendent (événement `attente_verrou`, annulables).
 - Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
   des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
 

@@ -325,6 +325,7 @@ class Tache:
         self.echecs = []
         self.echantillons = []  # (fraction faite, débit, phase)
         self.question = None
+        self.attente_verrou = None  # lot 4 : dernier événement « attente_verrou » (attente d'un verrou interprocessus)
         self.proc = None
         self.ecouteurs = []
         self._titre = titre
@@ -419,11 +420,19 @@ class Tache:
                 self.echecs = [x for x in self.echecs if x["dst"] != f["dst"]]
         elif t == "question":
             self.question = ev
+        elif t == "attente_verrou":
+            # lot 4 : le moteur attend un verrou interprocessus (autre
+            # processus sur le même chemin) ; l'interface l'affiche.
+            self.attente_verrou = ev
+        elif t == "verrou_pris":
+            self.attente_verrou = None
         elif t == "fin":
             self.fin = ev
+            self.attente_verrou = None
             self.etat = {"ok": "fini", "annule": "annule"}.get(ev.get("resultat"), "erreurs")
         elif t == "erreur":
             self.fin = ev
+            self.attente_verrou = None
             self.etat = "erreur"
         self._notifier(ev)
 

@@ -12,6 +12,7 @@ demande, qui rejoint la file d'attente (les opérations s'enchaînent).
 
 import os
 import sys
+import time
 
 import gi
 
@@ -236,7 +237,7 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         for i, (cle, nom) in enumerate([
             ("fichier", "Fichier en cours"), ("ce_fichier", "Ce fichier"), ("donnees", "Données"),
             ("fichiers", "Fichiers"), ("debit", "Débit"), ("temps", "Temps"), ("erreurs", "Erreurs"),
-            ("reseau", "Réseau"), ("attente", "Attente"),
+            ("reseau", "Réseau"), ("attente", "Attente"), ("verrou", "Verrou"),
         ]):
             n = lbl(nom, "dim-label")
             v = lbl("—", "cs-valeur", ellipsize=Pango.EllipsizeMode.MIDDLE)
@@ -410,7 +411,17 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
                 self.ligne("ce_fichier", f"reste {N.fmt_taille(p['a_ecrire'])} à écrire — ne débranchez pas le support")
         else:
             for c in self.lignes:
-                self.ligne(c, "—", c not in ("reseau", "attente"))
+                self.ligne(c, "—", c not in ("reseau", "attente", "verrou"))
+        # lot 4 — attente d'un verrou interprocessus : un autre processus
+        # utilise ce chemin. Affichage sobre, une seule ligne.
+        v = t.attente_verrou
+        if v and en_cours:
+            ecoule = max(0, int(time.time() - v.get("debut", time.time())))
+            self.ligne("verrou", f"en attente du verrou de {v.get('chemin', '?')} "
+                                  f"depuis {N.fmt_duree(ecoule)} (une autre opération utilise ce chemin)")
+            self.valeurs["verrou"].set_css_classes(["cs-attente"])
+        else:
+            self.ligne("verrou", "—", False)
         self.courbe.queue_draw()
         # nouveaux fichiers
         nouveaux = t.fichiers[-50:] if len(t.fichiers) < self.nb_fichiers_vus else t.fichiers[self.nb_fichiers_vus:]

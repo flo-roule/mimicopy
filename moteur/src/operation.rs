@@ -4,6 +4,7 @@ use crate::empreinte::Algo;
 use crate::etat::{maintenant, Etat, Fichier, MetaSource};
 use crate::json::{self, Obj};
 use crate::systeme::{self, Genre, Stockage};
+use crate::verrou::{self, Acquisition};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, FileTimes, OpenOptions};
@@ -195,6 +196,68 @@ fn cle_chemin(p: &Path) -> PathBuf {
         }
     }
     absolu
+}
+
+/// Réservation des destinations de premier niveau : détection des doublons
+/// dans l'opération et calcul des noms libres pour les éléments à renommer.
+///
+/// Appelée APRÈS l'acquisition du verrou exclusif de la destination (revue à
+/// froid du lot 4) : c'est le seul moment où l'état de la destination est
+/// fiable. Entre la planification initiale et le verrou, un autre processus a
+/// pu écrire dans la destination et périmer des noms libres calculés trop
+/// tôt — la politique « renommer » était alors violée (le second processus
+/// perdait sa copie). La politique de conflit est déjà choisie (éventuellement
+/// via la question, posée avant le verrou) : on ne re-pose aucune question,
+/// on re-détecte mécaniquement les conflits sur l'état frais. Les autres
+/// politiques sont tranchées à frais au moment de la planification et de la
+/// copie (planifier_fichier et analyser relisent l'état réel).
+fn reserver_premier_niveau(
+    ctx: &Ctx,
+    dest: &Path,
+    elements: &mut [Element],
+    a_renommer: &mut Vec<usize>,
+) -> Result<(), String> {
+    let cfg = &ctx.cfg;
+    if cfg.conflit == "renommer" {
+        for (i, el) in elements.iter().enumerate() {
+            if !a_renommer.contains(&i) && fs::symlink_metadata(&el.dst).is_ok() {
+                a_renommer.push(i);
+            }
+        }
+    }
+    let renommer_auto = cfg.conflit == "renommer"
+        || (cfg.conflit == "intelligent" && cfg.conflit_different == "renommer");
+    for (i, el) in elements.iter().enumerate() {
+        if a_renommer.contains(&i) {
+            continue;
+        }
+        if let Err(message) =
+            reserver_destination(&ctx.destinations, &el.dst, !el.dossier && !el.lien)
+        {
+            if renommer_auto {
+                a_renommer.push(i);
+            } else {
+                return Err(message);
+            }
+        }
+    }
+    for i in std::mem::take(a_renommer) {
+        let el = &mut elements[i];
+        let nom = el
+            .dst
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        el.dst = nom_libre_partage(
+            dest,
+            &nom,
+            el.dossier,
+            !el.dossier && !el.lien,
+            &ctx.destinations,
+        );
+    }
+    Ok(())
 }
 
 struct EntreeListe {
@@ -1809,41 +1872,13 @@ pub fn executer(cfg: Config) -> i32 {
     ) {
         cfg.conflit = "ignorer".into();
     }
-    if cfg.conflit == "renommer" {
-        a_renommer.extend(conflits.iter().copied());
-    }
+    // La réservation de premier niveau (détection de doublons et calcul des
+    // noms libres) n'est PAS faite ici : elle est rejouée sur l'état frais
+    // après l'acquisition du verrou (voir reserver_premier_niveau, appelée
+    // plus bas). Entre la planification et le verrou, un autre processus a
+    // pu écrire dans la destination et périmer des noms libres calculés trop
+    // tôt — la politique « renommer » était alors violée (copie perdue).
     let destinations = Mutex::new(HashSet::new());
-    let renommer_auto = cfg.conflit == "renommer"
-        || (cfg.conflit == "intelligent" && cfg.conflit_different == "renommer");
-    for (i, el) in elements.iter().enumerate() {
-        if a_renommer.contains(&i) {
-            continue;
-        }
-        if let Err(message) = reserver_destination(&destinations, &el.dst, !el.dossier && !el.lien)
-        {
-            if renommer_auto {
-                a_renommer.push(i);
-            } else {
-                return erreur_fatale(&message);
-            }
-        }
-    }
-    for i in a_renommer {
-        let el = &mut elements[i];
-        let nom = el
-            .dst
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        el.dst = nom_libre_partage(
-            &dest,
-            &nom,
-            el.dossier,
-            !el.dossier && !el.lien,
-            &destinations,
-        );
-    }
 
     let algo = AtomicU8::new(code_algo(cfg.algo));
     let ctx: &'static Ctx = Box::leak(Box::new(Ctx {
@@ -1867,6 +1902,34 @@ pub fn executer(cfg: Config) -> i32 {
     );
     if annule_question {
         return fin(ctx, "annule", &[], rapporteur);
+    }
+
+    // --- verrou interprocessus sur la destination (lot 4) -------------------
+    // Pris après l'événement « debut » et la phase de questions (aucune
+    // écriture n'a encore eu lieu : la planification ne fait que lire), donc
+    // avant tout renommage ou copie. Le garde vit jusqu'à la fin de
+    // executer() : le verrou couvre toute l'opération, et flock(2) le libère
+    // de toute façon à la mort du processus. Annulation pendant l'attente :
+    // on sort par le chemin « annule » habituel (code 2). Verrou impossible :
+    // remarque explicite et poursuite sans coordination plutôt qu'un échec.
+    let _verrou_destination = match verrou::acquerir(etat, &dest, verrou::Genre::Exclusif) {
+        Ok(Acquisition::Acquis(v)) => Some(v),
+        Ok(Acquisition::Annule) => return fin(ctx, "annule", &[], rapporteur),
+        Err(message) => {
+            etat.remarque(format!(
+                "Verrou de destination impossible ({}) : opération poursuivie sans coordination interprocessus.",
+                message
+            ));
+            None
+        }
+    };
+
+    // --- réservation de premier niveau à frais, verrou en main ------------
+    // (revue à froid du lot 4) : les noms libres et les réservations sont
+    // recalculés sur l'état réel de la destination, sans re-poser la question
+    // « conflits » (la politique est déjà choisie).
+    if let Err(message) = reserver_premier_niveau(ctx, &dest, &mut elements, &mut a_renommer) {
+        return erreur_fatale(&message);
     }
 
     // --- déplacement sur le même disque : un simple renommage -------------
@@ -2382,6 +2445,33 @@ fn verifier(cfg: Config) -> i32 {
         }),
     );
     etat.phase("preparation");
+    // --- verrous partagés sur chaque chemin racine (lot 4) ------------------
+    // Pris AVANT le parcours, sur les racines initiales (sources données et
+    // chemins de --attendu, union dédupliquée ; sans argument, ce sont les
+    // chemins listés dans --attendu) : un verifier ne lit pas un arbre en
+    // cours d'écriture par un copier/deplacer (verrou exclusif), tandis que
+    // deux verifier parallèles ne se bloquent pas (verrou partagé). Les
+    // gardes vivent jusqu'à la fin de verifier().
+    let mut racines: Vec<PathBuf> = Vec::new();
+    for p in ctx.cfg.sources.iter().chain(attendus_cles.iter()) {
+        let canon = fs::canonicalize(p)
+            .unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.clone()));
+        if !racines.contains(&canon) {
+            racines.push(canon);
+        }
+    }
+    let mut _verrous_racines: Vec<verrou::Verrou> = Vec::new();
+    for r in &racines {
+        match verrou::acquerir(etat, r, verrou::Genre::Partage) {
+            Ok(Acquisition::Acquis(v)) => _verrous_racines.push(v),
+            Ok(Acquisition::Annule) => return fin(ctx, "annule", &[], rapporteur),
+            Err(message) => etat.remarque(format!(
+                "Verrou impossible sur {} ({}) : vérification poursuivie sans coordination interprocessus.",
+                r.display(),
+                message
+            )),
+        }
+    }
     let mut a_verifier: Vec<(usize, Algo)> = Vec::new();
     let mut pile: Vec<PathBuf> = ctx.cfg.sources.clone();
     if pile.is_empty() {

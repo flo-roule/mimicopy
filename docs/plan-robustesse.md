@@ -105,10 +105,14 @@ Limites restantes :
 
 ## Lot 4 — Verrou interprocessus
 
-**Statut : en cours.** Effort : L. Conception validée par l'utilisateur :
+**Statut : terminé** (implémentation et vérifications vertes, y compris
+`tools/check.sh` complet ; la revue à froid et le commit restent à la charge
+de l'agent principal — case du journal laissée décochée à cet effet).
+Effort : L. Conception validée par l'utilisateur :
 verrou par destination (flock, zero dépendance via extern "C"), copie/déplacement
 en exclusif, verifier en partagé, attente visible et annulable. Critères et
-limites : `plan-lot4-verrou.md`.
+limites : `plan-lot4-verrou.md` (critères cochés, constat de réalisation,
+choix de conception et questions ouvertes pour la revue).
 
 
 ## Journal

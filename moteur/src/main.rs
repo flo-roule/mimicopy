@@ -52,12 +52,23 @@
 //!
 //! Sortie : un événement JSON par ligne. Entrée : commandes « pause »,
 //! « reprendre », « annuler », « limite N », « conflit X », « miroir oui|non ».
+//!
+//! Verrou interprocessus (flock(2), sans dépendance) : « copier » et
+//! « deplacer » prennent un verrou exclusif sur la destination, « verifier »
+//! un verrou partagé sur chaque chemin racine, avant tout parcours. Les
+//! fichiers de verrou vivent dans XDG_RUNTIME_DIR/mimicopy/verrous/ (repli :
+//! /tmp/mimicopy-<uid>/verrous/), nommés par hash du chemin canonique. Une
+//! opération qui attend le verrou émet « attente_verrou » (au début de
+//! l'attente puis toutes les 5 s) puis « verrou_pris » ; une annulation
+//! pendant l'attente sort en code 2. Limites : même machine uniquement,
+//! chevauchements parent/enfant non détectés.
 
 mod empreinte;
 mod etat;
 mod json;
 mod operation;
 mod systeme;
+mod verrou;
 
 use empreinte::Algo;
 use operation::{Config, Mode};

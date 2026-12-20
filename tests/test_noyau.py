@@ -561,5 +561,55 @@ class TestFormatsLignes(unittest.TestCase):
         self.assertEqual(os.listdir(self._tmp.name), [])
 
 
+class TestAttenteVerrou(unittest.TestCase):
+    """Lot 4 — Tache transporte l'attente de verrou interprocessus.
+
+    Le moteur émet « attente_verrou » (début de l'attente puis périodiquement)
+    et « verrou_pris » ; la tâche mémorise l'événement pour l'affichage sobre
+    de cs_app.py, et l'oublie à la prise du verrou comme à la fin.
+    """
+
+    def setUp(self):
+        import cs_noyau
+
+        self.N = cs_noyau
+
+    def tache(self):
+        return self.N.Tache("copier", ["/src/a"], "/dst")
+
+    def test_attente_verrou_puis_verrou_pris(self):
+        t = self.tache()
+        self.assertIsNone(t.attente_verrou)
+        t._evenement({"t": "attente_verrou", "chemin": "/dst", "debut": 1700000000})
+        self.assertEqual(t.attente_verrou["chemin"], "/dst")
+        self.assertEqual(t.attente_verrou["debut"], 1700000000)
+        # Une réémission périodique remplace l'événement précédent.
+        t._evenement({"t": "attente_verrou", "chemin": "/dst", "debut": 1700000000})
+        t._evenement({"t": "verrou_pris", "chemin": "/dst"})
+        self.assertIsNone(t.attente_verrou)
+
+    def test_fin_efface_l_attente(self):
+        t = self.tache()
+        t._evenement({"t": "attente_verrou", "chemin": "/dst", "debut": 1700000000})
+        t._evenement({"t": "fin", "resultat": "ok"})
+        self.assertIsNone(t.attente_verrou)
+        self.assertEqual(t.etat, "fini")
+
+    def test_erreur_efface_l_attente(self):
+        t = self.tache()
+        t._evenement({"t": "attente_verrou", "chemin": "/dst", "debut": 1700000000})
+        t._evenement({"t": "erreur", "message": "stop"})
+        self.assertIsNone(t.attente_verrou)
+        self.assertEqual(t.etat, "erreur")
+
+    def test_annulation_pendant_l_attente(self):
+        """Le moteur sort en code 2 : l'événement fin « annule » efface l'attente."""
+        t = self.tache()
+        t._evenement({"t": "attente_verrou", "chemin": "/dst", "debut": 1700000000})
+        t._evenement({"t": "fin", "resultat": "annule"})
+        self.assertIsNone(t.attente_verrou)
+        self.assertEqual(t.etat, "annule")
+
+
 if __name__ == "__main__":
     unittest.main()
