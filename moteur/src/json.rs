@@ -26,7 +26,10 @@ pub struct Obj {
 
 impl Obj {
     pub fn new() -> Self {
-        Obj { s: String::from("{"), vide: true }
+        Obj {
+            s: String::from("{"),
+            vide: true,
+        }
     }
     fn cle(&mut self, k: &str) {
         if !self.vide {
@@ -117,19 +120,33 @@ pub fn objet_plat(ligne: &str) -> Result<Vec<(String, String)>, String> {
         // Refus explicite des valeurs qui ne sont pas des chaînes.
         match c.get(i) {
             Some('{') | Some('[') => {
-                return Err("structure imbriquée refusée : seules les valeurs chaînes sont acceptées".into())
+                return Err(
+                    "structure imbriquée refusée : seules les valeurs chaînes sont acceptées"
+                        .into(),
+                )
             }
             Some('"') => {}
             Some(x) if x.is_ascii_digit() || *x == '-' => {
-                return Err("valeur numérique refusée : seules les valeurs chaînes sont acceptées".into())
+                return Err(
+                    "valeur numérique refusée : seules les valeurs chaînes sont acceptées".into(),
+                )
             }
             Some('t') | Some('f') => {
-                return Err("valeur booléenne refusée : seules les valeurs chaînes sont acceptées".into())
+                return Err(
+                    "valeur booléenne refusée : seules les valeurs chaînes sont acceptées".into(),
+                )
             }
             Some('n') => {
-                return Err("valeur null refusée : seules les valeurs chaînes sont acceptées".into())
+                return Err(
+                    "valeur null refusée : seules les valeurs chaînes sont acceptées".into(),
+                )
             }
-            Some(x) => return Err(format!("caractère inattendu « {} » : une valeur chaîne est attendue", x)),
+            Some(x) => {
+                return Err(format!(
+                    "caractère inattendu « {} » : une valeur chaîne est attendue",
+                    x
+                ))
+            }
             None => return Err("fin de ligne inattendue : une valeur chaîne est attendue".into()),
         }
         let valeur = chaine_lue(&c, &mut i)?;
@@ -207,9 +224,9 @@ fn chaine_lue(c: &[char], i: &mut usize) -> Result<String, String> {
             }
             x if (x as u32) < 0x20 => {
                 return Err(format!(
-                    "caractère de contrôle brut (0x{:02x}) dans une chaîne : utilisez un échappement",
-                    x as u32
-                ))
+                "caractère de contrôle brut (0x{:02x}) dans une chaîne : utilisez un échappement",
+                x as u32
+            ))
             }
             x => s.push(x),
         }

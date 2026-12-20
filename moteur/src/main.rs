@@ -66,7 +66,10 @@ use std::path::PathBuf;
 fn aide() -> ! {
     let texte = include_str!("main.rs");
     for l in texte.lines().take_while(|l| l.starts_with("//!")) {
-        println!("{}", l.trim_start_matches("//!").strip_prefix(' ').unwrap_or(""));
+        println!(
+            "{}",
+            l.trim_start_matches("//!").strip_prefix(' ').unwrap_or("")
+        );
     }
     std::process::exit(0)
 }
@@ -90,7 +93,10 @@ fn main() {
     };
     let donnees = std::env::var("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share"));
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
+                .join(".local/share")
+        });
     let mut cfg = Config {
         mode,
         dest: PathBuf::new(),
@@ -119,13 +125,19 @@ fn main() {
             cfg.sources.push(PathBuf::from(a));
             continue;
         }
-        let mut valeur = || args.next().unwrap_or_else(|| sortir(&format!("valeur manquante pour {}", a)));
+        let mut valeur = || {
+            args.next()
+                .unwrap_or_else(|| sortir(&format!("valeur manquante pour {}", a)))
+        };
         match a.as_str() {
             "--" => fin_options = true,
             "--vers" => cfg.dest = PathBuf::from(valeur()),
             "--conflit" => cfg.conflit = valeur(),
             "--conflit-different" => cfg.conflit_different = valeur(),
-            "--algo" => cfg.algo = Algo::depuis(&valeur()).unwrap_or_else(|| sortir("algorithme inconnu (b2 ou sha256)")),
+            "--algo" => {
+                cfg.algo = Algo::depuis(&valeur())
+                    .unwrap_or_else(|| sortir("algorithme inconnu (b2 ou sha256)"))
+            }
             "--essais" => cfg.essais = valeur().parse().unwrap_or(2),
             "--strict" => cfg.strict = true,
             "--miroir" => cfg.miroir = true,
@@ -161,7 +173,11 @@ fn main() {
     if cfg.sources.is_empty() && cfg.liste.is_none() && cfg.attendu.is_none() {
         sortir("aucune source");
     }
-    let sources: Vec<PathBuf> = cfg.sources.iter().map(|s| std::path::absolute(s).unwrap_or_else(|_| s.clone())).collect();
+    let sources: Vec<PathBuf> = cfg
+        .sources
+        .iter()
+        .map(|s| std::path::absolute(s).unwrap_or_else(|_| s.clone()))
+        .collect();
     cfg.sources = sources;
     std::process::exit(operation::executer(cfg));
 }

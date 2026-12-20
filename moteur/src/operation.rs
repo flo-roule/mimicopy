@@ -79,8 +79,16 @@ impl From<io::Error> for Erreur {
 }
 
 fn transitoire(e: &io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(5 | 6 | 11 | 19 | 100 | 101 | 103 | 104 | 107 | 110 | 112 | 113 | 116))
-        || matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted | io::ErrorKind::NotConnected)
+    matches!(
+        e.raw_os_error(),
+        Some(5 | 6 | 11 | 19 | 100 | 101 | 103 | 104 | 107 | 110 | 112 | 113 | 116)
+    ) || matches!(
+        e.kind(),
+        io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::NotConnected
+    )
 }
 
 fn message_io(e: &io::Error) -> String {
@@ -97,7 +105,9 @@ fn message_io(e: &io::Error) -> String {
 pub fn correspond(motif: &[u8], nom: &[u8]) -> bool {
     match (motif.first(), nom.first()) {
         (None, None) => true,
-        (Some(b'*'), _) => correspond(&motif[1..], nom) || (!nom.is_empty() && correspond(motif, &nom[1..])),
+        (Some(b'*'), _) => {
+            correspond(&motif[1..], nom) || (!nom.is_empty() && correspond(motif, &nom[1..]))
+        }
         (Some(b'?'), Some(_)) => correspond(&motif[1..], &nom[1..]),
         (Some(a), Some(b)) if a == b => correspond(&motif[1..], &nom[1..]),
         _ => false,
@@ -105,7 +115,10 @@ pub fn correspond(motif: &[u8], nom: &[u8]) -> bool {
 }
 
 fn temporaire(dst: &Path) -> PathBuf {
-    let nom = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let nom = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     dst.with_file_name(format!(".{}.mimicopy-tmp", nom))
 }
 
@@ -152,10 +165,11 @@ fn nom_libre_partage(
         let chemin_temporaire = avec_temporaire.then(|| temporaire(&p));
         let cle_temporaire = chemin_temporaire.as_ref().map(|p| cle_chemin(p));
         let mut reservees = destinations.lock().unwrap();
-        let absent = matches!(fs::symlink_metadata(&p), Err(e) if e.kind() == io::ErrorKind::NotFound);
-        let temporaire_absent = chemin_temporaire.as_ref().is_none_or(|p| {
-            matches!(fs::symlink_metadata(p), Err(e) if e.kind() == io::ErrorKind::NotFound)
-        });
+        let absent =
+            matches!(fs::symlink_metadata(&p), Err(e) if e.kind() == io::ErrorKind::NotFound);
+        let temporaire_absent = chemin_temporaire.as_ref().is_none_or(
+            |p| matches!(fs::symlink_metadata(p), Err(e) if e.kind() == io::ErrorKind::NotFound),
+        );
         let temporaire_libre = cle_temporaire
             .as_ref()
             .is_none_or(|cle| !reservees.contains(cle));
@@ -247,9 +261,20 @@ fn detecter_format(contenu: &str) -> Option<(FormatLignes, usize)> {
 
 /// Extrait les champs d'une ligne JSON Lines selon les clés attendues.
 /// Refuse les clés manquantes ou inattendues et les valeurs vides.
-fn champs_json(ligne: &str, numero: usize, chemin: &Path, cles: &[&str]) -> Result<Vec<String>, String> {
-    let paires = json::objet_plat(ligne)
-        .map_err(|e| format!("Ligne {} invalide dans {} : {}", numero, chemin.display(), e))?;
+fn champs_json(
+    ligne: &str,
+    numero: usize,
+    chemin: &Path,
+    cles: &[&str],
+) -> Result<Vec<String>, String> {
+    let paires = json::objet_plat(ligne).map_err(|e| {
+        format!(
+            "Ligne {} invalide dans {} : {}",
+            numero,
+            chemin.display(),
+            e
+        )
+    })?;
     let mut champs = Vec::with_capacity(cles.len());
     for cle in cles {
         match paires.iter().find(|(k, _)| k == cle) {
@@ -351,29 +376,55 @@ fn lire_liste(chemin: &Path) -> Result<(Vec<EntreeListe>, Option<String>), Strin
             };
             let src = std::path::absolute(&champs[0]).unwrap_or_else(|_| PathBuf::from(&champs[0]));
             let dst = std::path::absolute(&champs[1]).unwrap_or_else(|_| PathBuf::from(&champs[1]));
-            let meta = fs::metadata(&src)
-                .map_err(|e| format!("Ligne {} : source illisible {} : {}", numero, src.display(), message_io(&e)))?;
+            let meta = fs::metadata(&src).map_err(|e| {
+                format!(
+                    "Ligne {} : source illisible {} : {}",
+                    numero,
+                    src.display(),
+                    message_io(&e)
+                )
+            })?;
             if !meta.is_file() {
-                return Err(format!("Ligne {} : la source {} n'est pas un fichier", numero, src.display()));
+                return Err(format!(
+                    "Ligne {} : la source {} n'est pas un fichier",
+                    numero,
+                    src.display()
+                ));
             }
             if let Ok(md) = fs::metadata(&dst) {
                 if meta.dev() == md.dev() && meta.ino() == md.ino() {
-                    return Err(format!("Ligne {} : source et destination identiques : {}", numero, src.display()));
+                    return Err(format!(
+                        "Ligne {} : source et destination identiques : {}",
+                        numero,
+                        src.display()
+                    ));
                 }
                 if md.is_dir() {
-                    return Err(format!("Ligne {} : la destination {} est un dossier", numero, dst.display()));
+                    return Err(format!(
+                        "Ligne {} : la destination {} est un dossier",
+                        numero,
+                        dst.display()
+                    ));
                 }
             }
             let cle_source = cle_chemin(&src);
             let cle_destination = cle_chemin(&dst);
             let cle_temporaire = cle_chemin(&temporaire(&dst));
             if destinations.contains(&cle_destination) || destinations.contains(&cle_temporaire) {
-                return Err(format!("Ligne {} : destination ou temporaire dupliqué : {}", numero, dst.display()));
+                return Err(format!(
+                    "Ligne {} : destination ou temporaire dupliqué : {}",
+                    numero,
+                    dst.display()
+                ));
             }
             destinations.insert(cle_destination);
             destinations.insert(cle_temporaire);
             sources.insert(cle_source);
-            entrees.push(EntreeListe { src, dst, taille: meta.len() });
+            entrees.push(EntreeListe {
+                src,
+                dst,
+                taille: meta.len(),
+            });
         }
     }
     if let Some(chemin) = sources.intersection(&destinations).next() {
@@ -395,8 +446,13 @@ type Attendus = HashMap<PathBuf, (Algo, String)>;
 /// ignorait silencieusement). Renvoie la table des empreintes et, si le
 /// format TAB a été détecté, l'avertissement à journaliser.
 fn lire_attendu(chemin: &Path) -> Result<(Attendus, Option<String>), String> {
-    let contenu = fs::read_to_string(chemin)
-        .map_err(|e| format!("Attendu illisible {} : {}", chemin.display(), message_io(&e)))?;
+    let contenu = fs::read_to_string(chemin).map_err(|e| {
+        format!(
+            "Attendu illisible {} : {}",
+            chemin.display(),
+            message_io(&e)
+        )
+    })?;
     // Un BOM UTF-8 en tête de fichier n'en fait pas partie.
     let contenu = contenu.strip_prefix('\u{feff}').unwrap_or(&contenu);
     let mut attendus: Attendus = HashMap::new();
@@ -451,10 +507,18 @@ fn lire_attendu(chemin: &Path) -> Result<(Attendus, Option<String>), String> {
                 )
             })?;
             if champs[1].is_empty() {
-                return Err(format!("Ligne {} invalide dans {} : empreinte vide", numero, chemin.display()));
+                return Err(format!(
+                    "Ligne {} invalide dans {} : empreinte vide",
+                    numero,
+                    chemin.display()
+                ));
             }
             if champs[2].is_empty() {
-                return Err(format!("Ligne {} invalide dans {} : chemin vide", numero, chemin.display()));
+                return Err(format!(
+                    "Ligne {} invalide dans {} : chemin vide",
+                    numero,
+                    chemin.display()
+                ));
             }
             attendus.insert(PathBuf::from(&champs[2]), (algo, champs[1].clone()));
         }
@@ -465,16 +529,27 @@ fn lire_attendu(chemin: &Path) -> Result<(Attendus, Option<String>), String> {
 
 impl Ctx {
     fn algo(&self) -> Algo {
-        if self.algo.load(Relaxed) == 1 { Algo::Sha256 } else { Algo::B2 }
+        if self.algo.load(Relaxed) == 1 {
+            Algo::Sha256
+        } else {
+            Algo::B2
+        }
     }
 
     fn exclu(&self, nom: &str) -> bool {
-        self.cfg.exclusions.iter().any(|m| correspond(m.as_bytes(), nom.as_bytes()))
+        self.cfg
+            .exclusions
+            .iter()
+            .any(|m| correspond(m.as_bytes(), nom.as_bytes()))
     }
 
     /// Réessaie après une coupure réseau ou un téléphone débranché, tant que
     /// le délai maximum n'est pas dépassé.
-    fn avec_reprise<T>(&self, chemins: &[&Path], mut f: impl FnMut() -> Result<T, Erreur>) -> Result<T, String> {
+    fn avec_reprise<T>(
+        &self,
+        chemins: &[&Path],
+        mut f: impl FnMut() -> Result<T, Erreur>,
+    ) -> Result<T, String> {
         loop {
             match f() {
                 Ok(v) => return Ok(v),
@@ -486,7 +561,11 @@ impl Ctx {
                     let debut = Instant::now();
                     self.etat.attente_depuis.store(maintenant(), SeqCst);
                     self.etat.emettre(
-                        Obj::new().s("t", "attente_reseau").s("erreur", &e.to_string()).s("chemin", &chemins[0].to_string_lossy()).fin(),
+                        Obj::new()
+                            .s("t", "attente_reseau")
+                            .s("erreur", &e.to_string())
+                            .s("chemin", &chemins[0].to_string_lossy())
+                            .fin(),
                     );
                     loop {
                         thread::sleep(Duration::from_secs(2));
@@ -498,7 +577,9 @@ impl Ctx {
                             self.etat.attente_depuis.store(0, SeqCst);
                             return Err(format!("connexion perdue ({})", message_io(&e)));
                         }
-                        let accessibles = chemins.iter().all(|p| p.parent().is_none_or(|d| fs::metadata(d).is_ok()));
+                        let accessibles = chemins
+                            .iter()
+                            .all(|p| p.parent().is_none_or(|d| fs::metadata(d).is_ok()));
                         if accessibles {
                             break;
                         }
@@ -509,7 +590,14 @@ impl Ctx {
         }
     }
 
-    fn lire_dans<W: FnMut(&[u8]) -> Result<(), Erreur>>(&self, entree: &mut File, slot: usize, verif: bool, compte: &mut u64, mut ecrire: W) -> Result<(), Erreur> {
+    fn lire_dans<W: FnMut(&[u8]) -> Result<(), Erreur>>(
+        &self,
+        entree: &mut File,
+        slot: usize,
+        verif: bool,
+        compte: &mut u64,
+        mut ecrire: W,
+    ) -> Result<(), Erreur> {
         let e = self.etat;
         let mut buf = vec![0u8; self.cfg.tampon];
         loop {
@@ -527,13 +615,21 @@ impl Ctx {
             ecrire(&buf[..n])?;
             *compte += n as u64;
             e.emplacements[slot].fait.fetch_add(n as u64, Relaxed);
-            if verif { &e.verif_faits } else { &e.copie_faits }.fetch_add(n as u64, Relaxed);
+            if verif {
+                &e.verif_faits
+            } else {
+                &e.copie_faits
+            }
+            .fetch_add(n as u64, Relaxed);
             e.limiter(n as u64);
         }
     }
 
     fn occuper(&self, slot: usize, nom: &Path, taille: u64) {
-        let n = nom.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let n = nom
+            .file_name()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default();
         *self.etat.emplacements[slot].fichier.lock().unwrap() = Some((n, taille));
         self.etat.emplacements[slot].fait.store(0, Relaxed);
     }
@@ -673,12 +769,22 @@ impl Ctx {
     }
 
     /// Copie un fichier en calculant l'empreinte de la source au passage.
-    pub fn copier(&self, slot: usize, src: &Path, dst: &Path, taille: u64) -> Result<String, String> {
+    pub fn copier(
+        &self,
+        slot: usize,
+        src: &Path,
+        dst: &Path,
+        taille: u64,
+    ) -> Result<String, String> {
         self.occuper(slot, src, taille);
         let r = self.avec_reprise(&[src, dst], || {
             self.etat.emplacements[slot].fait.store(0, Relaxed);
             let mut compte = 0u64;
-            let cible = if self.direct { dst.to_path_buf() } else { temporaire(dst) };
+            let cible = if self.direct {
+                dst.to_path_buf()
+            } else {
+                temporaire(dst)
+            };
             let destination_existait = fs::symlink_metadata(dst).is_ok();
             let mut cible_ouverte = false;
             let r = (|| -> Result<String, Erreur> {
@@ -686,14 +792,20 @@ impl Ctx {
                 if std::env::var("CS_TEST_ECHEC_REPRISE").is_ok()
                     && self.sauvegardes.lock().unwrap().contains_key(dst)
                 {
-                    return Err(Erreur::Io(io::Error::other("échec injecté avant la reprise")));
+                    return Err(Erreur::Io(io::Error::other(
+                        "échec injecté avant la reprise",
+                    )));
                 }
                 let mut entree = File::open(src)?;
                 let meta = entree.metadata()?;
                 if self.direct {
                     self.preparer_remplacement(dst, true)?;
                 }
-                let mut sortie = OpenOptions::new().write(true).create(true).truncate(true).open(&cible)?;
+                let mut sortie = OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&cible)?;
                 cible_ouverte = true;
                 let mut h = self.algo().nouveau();
                 self.lire_dans(&mut entree, slot, false, &mut compte, |b| {
@@ -783,14 +895,23 @@ impl Ctx {
                 return Ok(h.hex());
             }
             h.maj(&buf[..n]);
-            self.etat.emplacements[slot].fait.fetch_add(n as u64, Relaxed);
+            self.etat.emplacements[slot]
+                .fait
+                .fetch_add(n as u64, Relaxed);
         }
     }
 
     /// Un fichier existe déjà (ou un reste de copie interrompue). On compare
     /// pour savoir s'il est identique, interrompu, abîmé ou vraiment différent.
     /// Renvoie None si rien n'est à copier, sinon le résultat de la copie.
-    fn analyser(&self, slot: usize, i: usize, src: &Path, dst: &Path, taille: u64) -> Option<Result<String, String>> {
+    fn analyser(
+        &self,
+        slot: usize,
+        i: usize,
+        src: &Path,
+        dst: &Path,
+        taille: u64,
+    ) -> Option<Result<String, String>> {
         let e = self.etat;
         let tmp = temporaire(dst);
         let (candidat, est_tmp) = match fs::metadata(dst) {
@@ -873,7 +994,11 @@ impl Ctx {
                     }
                 }
                 let hex = h.0.hex();
-                marquer("verifie", "déjà identique : rien à recopier".into(), Some(hex));
+                marquer(
+                    "verifie",
+                    "déjà identique : rien à recopier".into(),
+                    Some(hex),
+                );
                 e.verif_faits.fetch_add(taille, Relaxed);
                 e.fichiers_copies.fetch_add(1, Relaxed);
                 e.fichiers_verifies.fetch_add(1, Relaxed);
@@ -903,8 +1028,18 @@ impl Ctx {
                 let garder = match self.cfg.conflit_different.as_str() {
                     "ecraser" => false,
                     "renommer" => {
-                        let nom = dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        let nouveau = nom_libre_partage(dst.parent().unwrap_or(Path::new("/")), &nom, false, true, &self.destinations);
+                        let nom = dst
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        let nouveau = nom_libre_partage(
+                            dst.parent().unwrap_or(Path::new("/")),
+                            &nom,
+                            false,
+                            true,
+                            &self.destinations,
+                        );
                         {
                             let mut v = e.fichiers.lock().unwrap();
                             v[i].dst = nouveau.clone();
@@ -916,7 +1051,11 @@ impl Ctx {
                     _ => true,
                 };
                 if garder {
-                    marquer("garde", "fichier différent déjà présent, laissé tel quel".into(), None);
+                    marquer(
+                        "garde",
+                        "fichier différent déjà présent, laissé tel quel".into(),
+                        None,
+                    );
                     e.total.fetch_sub(taille, Relaxed);
                     e.fichiers_total.fetch_sub(1, Relaxed);
                     e.sautes.fetch_add(1, Relaxed);
@@ -933,8 +1072,17 @@ impl Ctx {
     /// Ajoute la fin de la source au fichier interrompu, en continuant
     /// l'empreinte déjà calculée sur le début.
     #[allow(clippy::too_many_arguments)]
-    fn reprendre(&self, slot: usize, src: &Path, dst: &Path, partiel: &Path, est_tmp: bool, deja: u64, taille: u64,
-                 mut h: crate::empreinte::Empreinte) -> Result<String, String> {
+    fn reprendre(
+        &self,
+        slot: usize,
+        src: &Path,
+        dst: &Path,
+        partiel: &Path,
+        est_tmp: bool,
+        deja: u64,
+        taille: u64,
+        mut h: crate::empreinte::Empreinte,
+    ) -> Result<String, String> {
         use std::io::{Seek, SeekFrom};
         self.occuper(slot, src, taille);
         self.etat.emplacements[slot].fait.store(deja, Relaxed);
@@ -1005,16 +1153,29 @@ fn mtime(p: &Path) -> i64 {
 }
 
 impl Ctx {
-    fn planifier_fichier(&self, src: &Path, dst: &Path, taille: u64, tx: &std::sync::mpsc::Sender<usize>, deja_reserve: bool) {
+    fn planifier_fichier(
+        &self,
+        src: &Path,
+        dst: &Path,
+        taille: u64,
+        tx: &std::sync::mpsc::Sender<usize>,
+        deja_reserve: bool,
+    ) {
         let e = self.etat;
         let meta_source = fs::metadata(src).ok();
         let mut dst = dst.to_path_buf();
         let intelligent = self.cfg.conflit == "intelligent";
-        let mut analyse = intelligent && fs::metadata(temporaire(&dst)).map(|m| m.is_file()).unwrap_or(false);
+        let mut analyse = intelligent
+            && fs::metadata(temporaire(&dst))
+                .map(|m| m.is_file())
+                .unwrap_or(false);
         if let Ok(md) = fs::symlink_metadata(&dst) {
             if let Ok(ms) = fs::metadata(src) {
                 if ms.dev() == md.dev() && ms.ino() == md.ino() {
-                    e.remarque(format!("Source et destination identiques : {}", src.display()));
+                    e.remarque(format!(
+                        "Source et destination identiques : {}",
+                        src.display()
+                    ));
                     return;
                 }
             }
@@ -1043,9 +1204,22 @@ impl Ctx {
                 let renommer = self.cfg.conflit == "renommer"
                     || (intelligent && self.cfg.conflit_different == "renommer");
                 if renommer {
-                    let nom = dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    dst = nom_libre_partage(dst.parent().unwrap_or(Path::new("/")), &nom, false, true, &self.destinations);
-                    e.remarque(format!("Destination déjà planifiée : copie renommée en {}", dst.display()));
+                    let nom = dst
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    dst = nom_libre_partage(
+                        dst.parent().unwrap_or(Path::new("/")),
+                        &nom,
+                        false,
+                        true,
+                        &self.destinations,
+                    );
+                    e.remarque(format!(
+                        "Destination déjà planifiée : copie renommée en {}",
+                        dst.display()
+                    ));
                 } else {
                     let idx = e.ajouter_fichier(Fichier {
                         src: src.into(),
@@ -1054,7 +1228,8 @@ impl Ctx {
                         source: meta_source.as_ref().map(MetaSource::depuis),
                         h_src: None,
                         h_dst: None,
-                        etat: "echec_copie", analyse: false,
+                        etat: "echec_copie",
+                        analyse: false,
                         message,
                     });
                     e.erreurs.fetch_add(1, Relaxed);
@@ -1070,7 +1245,8 @@ impl Ctx {
             source: meta_source.as_ref().map(MetaSource::depuis),
             h_src: None,
             h_dst: None,
-            etat: "prevu", analyse,
+            etat: "prevu",
+            analyse,
             message: String::new(),
         });
         e.total.fetch_add(taille, Relaxed);
@@ -1078,13 +1254,23 @@ impl Ctx {
         let _ = tx.send(idx);
     }
 
-    fn parcourir(&self, src: &Path, dst: &Path, plan: &mut Plan, tx: &std::sync::mpsc::Sender<usize>) {
+    fn parcourir(
+        &self,
+        src: &Path,
+        dst: &Path,
+        plan: &mut Plan,
+        tx: &std::sync::mpsc::Sender<usize>,
+    ) {
         let e = self.etat;
         if e.annule() {
             return;
         }
         if let Err(x) = fs::create_dir_all(dst) {
-            e.erreur_planification(format!("Impossible de créer le dossier {} : {}", dst.display(), message_io(&x)));
+            e.erreur_planification(format!(
+                "Impossible de créer le dossier {} : {}",
+                dst.display(),
+                message_io(&x)
+            ));
             plan.incomplets.push(src.into());
             return;
         }
@@ -1096,14 +1282,22 @@ impl Ctx {
                     match entree {
                         Ok(entree) => entrees.push(entree),
                         Err(x) => {
-                            e.erreur_planification(format!("Dossier illisible {} : {}", src.display(), message_io(&x)));
+                            e.erreur_planification(format!(
+                                "Dossier illisible {} : {}",
+                                src.display(),
+                                message_io(&x)
+                            ));
                             plan.incomplets.push(src.into());
                         }
                     }
                 }
             }
             Err(x) => {
-                e.erreur_planification(format!("Dossier illisible {} : {}", src.display(), message_io(&x)));
+                e.erreur_planification(format!(
+                    "Dossier illisible {} : {}",
+                    src.display(),
+                    message_io(&x)
+                ));
                 plan.incomplets.push(src.into());
                 return;
             }
@@ -1148,8 +1342,20 @@ pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> Pat
     let cfg = &ctx.cfg;
     let _ = fs::create_dir_all(&cfg.historique);
     let chemin = cfg.historique.join(format!("{}.json", cfg.id));
-    let fichiers: Vec<String> = e.fichiers.lock().unwrap().iter().map(|f| f.json()).collect();
-    let ech: Vec<String> = e.echantillons.lock().unwrap().iter().map(|(t, v)| format!("[{},{}]", t, v)).collect();
+    let fichiers: Vec<String> = e
+        .fichiers
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|f| f.json())
+        .collect();
+    let ech: Vec<String> = e
+        .echantillons
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(t, v)| format!("[{},{}]", t, v))
+        .collect();
     let remarques = e.remarques.lock().unwrap().clone();
     let (mut ok, mut echecs, mut corriges, mut directs) = (0u64, 0u64, 0u64, 0u64);
     let mut corrompus = 0u64;
@@ -1188,7 +1394,11 @@ pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> Pat
         Mode::Deplacer => "deplacement",
         Mode::Verifier => "verification",
     };
-    let fin = if resultat == "en_cours" { "null".to_string() } else { maintenant().to_string() };
+    let fin = if resultat == "en_cours" {
+        "null".to_string()
+    } else {
+        maintenant().to_string()
+    };
     let doc = Obj::new()
         .n("version", 1)
         .s("id", &cfg.id)
@@ -1197,7 +1407,10 @@ pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> Pat
         .brut("fin", &fin)
         .n("duree", e.debut.elapsed().as_secs())
         .s("dest", &cfg.dest.to_string_lossy())
-        .brut("sources", &json::liste_chaines(cfg.sources.iter().map(|p| p.to_string_lossy().into_owned())))
+        .brut(
+            "sources",
+            &json::liste_chaines(cfg.sources.iter().map(|p| p.to_string_lossy().into_owned())),
+        )
         .s("algo", cfg.algo.nom())
         .b("strict", ctx.strict)
         .s("conflit", &cfg.conflit)
@@ -1249,7 +1462,12 @@ fn travail_copie(ctx: &'static Ctx, slot: usize, i: usize) {
     let e = ctx.etat;
     let (src, dst, taille, analyse) = {
         let v = e.fichiers.lock().unwrap();
-        (v[i].src.clone(), v[i].dst.clone(), v[i].taille, v[i].analyse)
+        (
+            v[i].src.clone(),
+            v[i].dst.clone(),
+            v[i].taille,
+            v[i].analyse,
+        )
     };
     if let Some(parent) = dst.parent() {
         let _ = fs::create_dir_all(parent);
@@ -1299,14 +1517,22 @@ fn travail_verif(ctx: &'static Ctx, slot: usize, i: usize) {
                     v[i].etat = "verifie";
                     e.fichiers_verifies.fetch_add(1, Relaxed);
                 } else {
-                    v[i].etat = if verif_seule { "corrompu" } else { "echec_verif" };
+                    v[i].etat = if verif_seule {
+                        "corrompu"
+                    } else {
+                        "echec_verif"
+                    };
                     v[i].message = "empreinte différente".into();
                     e.erreurs.fetch_add(1, Relaxed);
                 }
             }
             Err(m) if m == "annulé" => return,
             Err(m) => {
-                v[i].etat = if verif_seule { "illisible" } else { "echec_verif" };
+                v[i].etat = if verif_seule {
+                    "illisible"
+                } else {
+                    "echec_verif"
+                };
                 v[i].message = m;
                 e.erreurs.fetch_add(1, Relaxed);
             }
@@ -1316,7 +1542,15 @@ fn travail_verif(ctx: &'static Ctx, slot: usize, i: usize) {
 }
 
 fn indices(ctx: &Ctx, etats: &[&str]) -> Vec<usize> {
-    ctx.etat.fichiers.lock().unwrap().iter().enumerate().filter(|(_, f)| etats.contains(&f.etat)).map(|(i, _)| i).collect()
+    ctx.etat
+        .fichiers
+        .lock()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| etats.contains(&f.etat))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 fn lancer_verification(ctx: &'static Ctx, n: usize, liste: Vec<usize>) {
@@ -1328,7 +1562,12 @@ fn lancer_verification(ctx: &'static Ctx, n: usize, liste: Vec<usize>) {
     pool(ctx, n, rx, travail_verif);
 }
 
-fn fin(ctx: &'static Ctx, resultat: &str, supprimes: &[String], rapporteur: thread::JoinHandle<()>) -> i32 {
+fn fin(
+    ctx: &'static Ctx,
+    resultat: &str,
+    supprimes: &[String],
+    rapporteur: thread::JoinHandle<()>,
+) -> i32 {
     let e = ctx.etat;
     e.fini.store(true, SeqCst);
     let _ = rapporteur.join();
@@ -1338,7 +1577,12 @@ fn fin(ctx: &'static Ctx, resultat: &str, supprimes: &[String], rapporteur: thre
     let compte = |etats: &[&str]| v.iter().filter(|f| etats.contains(&f.etat)).count() as u64;
     let echecs: Vec<String> = v
         .iter()
-        .filter(|f| matches!(f.etat, "echec_copie" | "echec_verif" | "echec_nettoyage" | "corrompu" | "illisible"))
+        .filter(|f| {
+            matches!(
+                f.etat,
+                "echec_copie" | "echec_verif" | "echec_nettoyage" | "corrompu" | "illisible"
+            )
+        })
         .take(200)
         .map(|f| f.json())
         .collect();
@@ -1348,7 +1592,10 @@ fn fin(ctx: &'static Ctx, resultat: &str, supprimes: &[String], rapporteur: thre
             .s("resultat", resultat)
             .n("verifies", compte(&["verifie", "corrige"]))
             .n("corriges", compte(&["corrige"]))
-            .n("echecs", compte(&["echec_copie", "echec_verif", "echec_nettoyage", "illisible"]))
+            .n(
+                "echecs",
+                compte(&["echec_copie", "echec_verif", "echec_nettoyage", "illisible"]),
+            )
             .n("corrompus", compte(&["corrompu"]))
             .n("modifies", compte(&["modifie"]))
             .n("sans_empreinte", compte(&["sans_empreinte"]))
@@ -1359,7 +1606,10 @@ fn fin(ctx: &'static Ctx, resultat: &str, supprimes: &[String], rapporteur: thre
             .n("octets", e.total.load(Relaxed))
             .n("duree", e.debut.elapsed().as_secs())
             .s("historique", &hist.to_string_lossy())
-            .brut("remarques", &json::liste_chaines(e.remarques.lock().unwrap().iter()))
+            .brut(
+                "remarques",
+                &json::liste_chaines(e.remarques.lock().unwrap().iter()),
+            )
             .brut("liste_echecs", &format!("[{}]", echecs.join(",")))
             .fin(),
     );
@@ -1381,7 +1631,12 @@ pub fn executer(cfg: Config) -> i32 {
     }
     let dest = match fs::canonicalize(&cfg.dest) {
         Ok(d) if d.is_dir() => d,
-        _ => return erreur_fatale(&format!("La destination n'est pas un dossier accessible : {}", cfg.dest.display())),
+        _ => {
+            return erreur_fatale(&format!(
+                "La destination n'est pas un dossier accessible : {}",
+                cfg.dest.display()
+            ))
+        }
     };
     let mut cfg = cfg;
     cfg.dest = dest.clone();
@@ -1399,10 +1654,22 @@ pub fn executer(cfg: Config) -> i32 {
         None => None,
     };
     let st_dest = systeme::stockage(&dest);
-    let genres: Vec<Genre> = cfg.sources.iter().map(|s| systeme::stockage(s).genre).collect();
+    let genres: Vec<Genre> = cfg
+        .sources
+        .iter()
+        .map(|s| systeme::stockage(s).genre)
+        .collect();
     let mtp = st_dest.genre == Genre::Mtp || genres.contains(&Genre::Mtp);
     let reseau = st_dest.genre != Genre::Local || genres.iter().any(|g| *g != Genre::Local);
-    let fils = if mtp { 1 } else if cfg.fils > 0 { cfg.fils } else if reseau { 4 } else { 2 };
+    let fils = if mtp {
+        1
+    } else if cfg.fils > 0 {
+        cfg.fils
+    } else if reseau {
+        4
+    } else {
+        2
+    };
     let strict = cfg.strict || st_dest.amovible || st_dest.genre == Genre::Partage;
     let etat = Etat::new(fils);
     etat.changer_limite(cfg.limite);
@@ -1418,7 +1685,14 @@ pub fn executer(cfg: Config) -> i32 {
         Obj::new()
             .s("t", "debut")
             .s("id", &cfg.id)
-            .s("mode", if cfg.mode == Mode::Deplacer { "deplacer" } else { "copier" })
+            .s(
+                "mode",
+                if cfg.mode == Mode::Deplacer {
+                    "deplacer"
+                } else {
+                    "copier"
+                },
+            )
             .s("dest", &dest.to_string_lossy())
             .s("algo", cfg.algo.nom())
             .b("strict", strict)
@@ -1441,7 +1715,10 @@ pub fn executer(cfg: Config) -> i32 {
                 continue;
             };
             let Some(nom) = s.file_name() else { continue };
-            let meme_dossier = s.parent().and_then(|p| fs::canonicalize(p).ok()).is_some_and(|p| p == dest);
+            let meme_dossier = s
+                .parent()
+                .and_then(|p| fs::canonicalize(p).ok())
+                .is_some_and(|p| p == dest);
             let dossier = m.is_dir();
             if meme_dossier && cfg.mode == Mode::Deplacer {
                 etat.remarque(format!("Déjà dans la destination : {}", s.display()));
@@ -1450,7 +1727,10 @@ pub fn executer(cfg: Config) -> i32 {
             if dossier {
                 if let Ok(c) = fs::canonicalize(s) {
                     if dest.starts_with(&c) {
-                        etat.erreur_planification(format!("Impossible de copier un dossier dans lui-même : {}", s.display()));
+                        etat.erreur_planification(format!(
+                            "Impossible de copier un dossier dans lui-même : {}",
+                            s.display()
+                        ));
                         continue;
                     }
                 }
@@ -1464,7 +1744,12 @@ pub fn executer(cfg: Config) -> i32 {
                     conflits.push(idx);
                 }
             }
-            elements.push(Element { src: s.clone(), dst, dossier, lien: m.file_type().is_symlink() });
+            elements.push(Element {
+                src: s.clone(),
+                dst,
+                dossier,
+                lien: m.file_type().is_symlink(),
+            });
         }
     }
     let mut annule_question = false;
@@ -1477,12 +1762,21 @@ pub fn executer(cfg: Config) -> i32 {
                 let ms = fs::metadata(&el.src).ok();
                 let md = fs::metadata(&el.dst).ok();
                 Obj::new()
-                    .s("nom", &el.dst.file_name().unwrap_or_default().to_string_lossy())
+                    .s(
+                        "nom",
+                        &el.dst.file_name().unwrap_or_default().to_string_lossy(),
+                    )
                     .b("dossier", el.dossier)
                     .n("taille_src", ms.as_ref().map_or(0, |m| m.len()))
                     .n("taille_dst", md.as_ref().map_or(0, |m| m.len()))
-                    .n("date_src", ms.as_ref().map_or(0, |m| m.mtime().max(0) as u64))
-                    .n("date_dst", md.as_ref().map_or(0, |m| m.mtime().max(0) as u64))
+                    .n(
+                        "date_src",
+                        ms.as_ref().map_or(0, |m| m.mtime().max(0) as u64),
+                    )
+                    .n(
+                        "date_dst",
+                        md.as_ref().map_or(0, |m| m.mtime().max(0) as u64),
+                    )
                     .fin()
             })
             .collect();
@@ -1503,10 +1797,16 @@ pub fn executer(cfg: Config) -> i32 {
         cfg.conflit = a.to_string();
         cfg.conflit_different = b.to_string();
     }
-    if !matches!(cfg.conflit_different.as_str(), "ignorer" | "recent" | "ecraser" | "renommer") {
+    if !matches!(
+        cfg.conflit_different.as_str(),
+        "ignorer" | "recent" | "ecraser" | "renommer"
+    ) {
         cfg.conflit_different = "renommer".into();
     }
-    if !matches!(cfg.conflit.as_str(), "ignorer" | "recent" | "ecraser" | "renommer" | "intelligent") {
+    if !matches!(
+        cfg.conflit.as_str(),
+        "ignorer" | "recent" | "ecraser" | "renommer" | "intelligent"
+    ) {
         cfg.conflit = "ignorer".into();
     }
     if cfg.conflit == "renommer" {
@@ -1519,7 +1819,8 @@ pub fn executer(cfg: Config) -> i32 {
         if a_renommer.contains(&i) {
             continue;
         }
-        if let Err(message) = reserver_destination(&destinations, &el.dst, !el.dossier && !el.lien) {
+        if let Err(message) = reserver_destination(&destinations, &el.dst, !el.dossier && !el.lien)
+        {
             if renommer_auto {
                 a_renommer.push(i);
             } else {
@@ -1529,8 +1830,19 @@ pub fn executer(cfg: Config) -> i32 {
     }
     for i in a_renommer {
         let el = &mut elements[i];
-        let nom = el.dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        el.dst = nom_libre_partage(&dest, &nom, el.dossier, !el.dossier && !el.lien, &destinations);
+        let nom = el
+            .dst
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        el.dst = nom_libre_partage(
+            &dest,
+            &nom,
+            el.dossier,
+            !el.dossier && !el.lien,
+            &destinations,
+        );
     }
 
     let algo = AtomicU8::new(code_algo(cfg.algo));
@@ -1547,9 +1859,12 @@ pub fn executer(cfg: Config) -> i32 {
         cfg,
     }));
     let cfg = &ctx.cfg;
-    let rapporteur = etat.lancer_rapporteur(reseau, Box::new(move |r| {
-        ecrire_historique(ctx, r, &[]);
-    }));
+    let rapporteur = etat.lancer_rapporteur(
+        reseau,
+        Box::new(move |r| {
+            ecrire_historique(ctx, r, &[]);
+        }),
+    );
     if annule_question {
         return fin(ctx, "annule", &[], rapporteur);
     }
@@ -1559,8 +1874,13 @@ pub fn executer(cfg: Config) -> i32 {
         let dev_dest = fs::metadata(&dest).map(|m| m.dev()).ok();
         elements.retain(|el| {
             let meme = fs::symlink_metadata(&el.src).map(|m| m.dev()).ok() == dev_dest;
-            if meme && fs::symlink_metadata(&el.dst).is_err() && fs::rename(&el.src, &el.dst).is_ok() {
-                let taille = fs::symlink_metadata(&el.dst).map(|m| if m.is_file() { m.len() } else { 0 }).unwrap_or(0);
+            if meme
+                && fs::symlink_metadata(&el.dst).is_err()
+                && fs::rename(&el.src, &el.dst).is_ok()
+            {
+                let taille = fs::symlink_metadata(&el.dst)
+                    .map(|m| if m.is_file() { m.len() } else { 0 })
+                    .unwrap_or(0);
                 let i = etat.ajouter_fichier(Fichier {
                     src: el.src.clone(),
                     dst: el.dst.clone(),
@@ -1568,7 +1888,8 @@ pub fn executer(cfg: Config) -> i32 {
                     source: None,
                     h_src: None,
                     h_dst: None,
-                    etat: "deplace_direct", analyse: false,
+                    etat: "deplace_direct",
+                    analyse: false,
                     message: "même disque : déplacé sans copie".into(),
                 });
                 etat.evenement_fichier(i);
@@ -1582,7 +1903,11 @@ pub fn executer(cfg: Config) -> i32 {
     let (tx, rx) = channel::<usize>();
     let liste = entrees_liste;
     let planificateur = thread::spawn(move || {
-        let mut plan = Plan { liens: Vec::new(), dossiers: Vec::new(), incomplets: Vec::new() };
+        let mut plan = Plan {
+            liens: Vec::new(),
+            dossiers: Vec::new(),
+            incomplets: Vec::new(),
+        };
         let e = ctx.etat;
         if let Some(entrees) = liste {
             for entree in entrees {
@@ -1611,7 +1936,11 @@ pub fn executer(cfg: Config) -> i32 {
     pool(ctx, fils, rx, travail_copie);
     let (plan, elements) = planificateur.join().unwrap_or_else(|_| {
         (
-            Plan { liens: vec![], dossiers: vec![], incomplets: vec![PathBuf::from("/")] },
+            Plan {
+                liens: vec![],
+                dossiers: vec![],
+                incomplets: vec![PathBuf::from("/")],
+            },
             vec![],
         )
     });
@@ -1623,7 +1952,11 @@ pub fn executer(cfg: Config) -> i32 {
     let mut liens_faits = Vec::new();
     for (s, d) in &plan.liens {
         if !ctx.dest.posix {
-            etat.erreur_planification(format!("Lien symbolique non copié ({} ne les gère pas) : {}", ctx.dest.fstype, s.display()));
+            etat.erreur_planification(format!(
+                "Lien symbolique non copié ({} ne les gère pas) : {}",
+                ctx.dest.fstype,
+                s.display()
+            ));
             continue;
         }
         if fs::symlink_metadata(d).is_ok() {
@@ -1635,7 +1968,11 @@ pub fn executer(cfg: Config) -> i32 {
         }
         match fs::read_link(s).and_then(|cible| std::os::unix::fs::symlink(cible, d)) {
             Ok(_) => liens_faits.push(s.clone()),
-            Err(x) => etat.erreur_planification(format!("Lien non copié {} : {}", s.display(), message_io(&x))),
+            Err(x) => etat.erreur_planification(format!(
+                "Lien non copié {} : {}",
+                s.display(),
+                message_io(&x)
+            )),
         }
     }
 
@@ -1646,7 +1983,10 @@ pub fn executer(cfg: Config) -> i32 {
         // Test uniquement (version de débogage) : abîme une copie pour
         // vérifier que la vérification et la nouvelle copie fonctionnent.
         for f in etat.fichiers.lock().unwrap().iter() {
-            if f.dst.file_name().is_some_and(|n| n.to_string_lossy() == nom) {
+            if f.dst
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy() == nom)
+            {
                 if let Ok(mut d) = fs::read(&f.dst) {
                     if let Some(o) = d.first_mut() {
                         *o ^= 0xff;
@@ -1718,7 +2058,11 @@ pub fn executer(cfg: Config) -> i32 {
                 } else {
                     let marque = PathBuf::from(format!("{}.echec-verification", dst.display()));
                     if fs::rename(&dst, &marque).is_ok() {
-                        v[i].message = format!("{} ; copie fautive renommée en {}", v[i].message, marque.display());
+                        v[i].message = format!(
+                            "{} ; copie fautive renommée en {}",
+                            v[i].message,
+                            marque.display()
+                        );
                     }
                 }
             }
@@ -1737,7 +2081,10 @@ pub fn executer(cfg: Config) -> i32 {
         for f in v.iter().filter(|f| matches!(f.etat, "verifie" | "corrige")) {
             if let (Some(h), Ok(m)) = (&f.h_src, fs::metadata(&f.dst)) {
                 essais += 1;
-                if !systeme::ecrire_attribut(&f.dst, &format!("{}:{}:{}:{}", ctx.cfg.algo.nom(), h, m.len(), m.mtime())) {
+                if !systeme::ecrire_attribut(
+                    &f.dst,
+                    &format!("{}:{}:{}:{}", ctx.cfg.algo.nom(), h, m.len(), m.mtime()),
+                ) {
                     refus += 1;
                 }
             }
@@ -1752,7 +2099,11 @@ pub fn executer(cfg: Config) -> i32 {
 
     // --- dates et permissions des dossiers --------------------------------
     for (s, d) in plan.dossiers.iter().rev() {
-        if plan.incomplets.iter().any(|incomplet| s.starts_with(incomplet)) {
+        if plan
+            .incomplets
+            .iter()
+            .any(|incomplet| s.starts_with(incomplet))
+        {
             continue;
         }
         if let Ok(m) = fs::metadata(s) {
@@ -1771,16 +2122,36 @@ pub fn executer(cfg: Config) -> i32 {
     if ctx.cfg.mode == Mode::Deplacer {
         etat.phase("nettoyage");
         let v = etat.fichiers.lock().unwrap().clone();
-        for (i, f) in v.iter().enumerate().filter(|(_, f)| matches!(f.etat, "verifie" | "corrige")) {
+        for (i, f) in v
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| matches!(f.etat, "verifie" | "corrige"))
+        {
             if etat.annule() {
                 return fin(ctx, "annule", &[], rapporteur);
             }
             let suppression = match (&f.source, fs::metadata(&f.src)) {
                 (Some(source), Ok(meta)) if source.identique(&meta) => fs::remove_file(&f.src)
-                    .map_err(|e| format!("Suppression impossible de {} : {}", f.src.display(), message_io(&e))),
-                (Some(_), Ok(_)) => Err(format!("Source modifiée pendant l'opération, original conservé : {}", f.src.display())),
-                (Some(_), Err(e)) => Err(format!("Source illisible au nettoyage, original conservé {} : {}", f.src.display(), message_io(&e))),
-                (None, _) => Err(format!("Métadonnées source indisponibles, original conservé : {}", f.src.display())),
+                    .map_err(|e| {
+                        format!(
+                            "Suppression impossible de {} : {}",
+                            f.src.display(),
+                            message_io(&e)
+                        )
+                    }),
+                (Some(_), Ok(_)) => Err(format!(
+                    "Source modifiée pendant l'opération, original conservé : {}",
+                    f.src.display()
+                )),
+                (Some(_), Err(e)) => Err(format!(
+                    "Source illisible au nettoyage, original conservé {} : {}",
+                    f.src.display(),
+                    message_io(&e)
+                )),
+                (None, _) => Err(format!(
+                    "Métadonnées source indisponibles, original conservé : {}",
+                    f.src.display()
+                )),
             };
             if let Err(message) = suppression {
                 {
@@ -1814,12 +2185,18 @@ pub fn executer(cfg: Config) -> i32 {
                 .iter()
                 .any(|p| el.src.starts_with(p) || p.starts_with(&el.src))
             {
-                etat.remarque(format!("Miroir ignoré, source incomplète : {}", el.src.display()));
+                etat.remarque(format!(
+                    "Miroir ignoré, source incomplète : {}",
+                    el.src.display()
+                ));
                 continue;
             }
             let mut candidats = Vec::new();
             if !collecter_miroir(ctx, &el.src, &el.dst, &mut candidats) {
-                etat.remarque(format!("Miroir ignoré, comparaison incomplète : {}", el.src.display()));
+                etat.remarque(format!(
+                    "Miroir ignoré, comparaison incomplète : {}",
+                    el.src.display()
+                ));
                 continue;
             }
             a_supprimer.extend(candidats);
@@ -1828,7 +2205,11 @@ pub fn executer(cfg: Config) -> i32 {
             let reponse = if ctx.cfg.miroir_confirme {
                 "oui".to_string()
             } else {
-                let liste: Vec<String> = a_supprimer.iter().take(1000).map(|p| p.to_string_lossy().into_owned()).collect();
+                let liste: Vec<String> = a_supprimer
+                    .iter()
+                    .take(1000)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
                 let q = Obj::new()
                     .s("t", "question")
                     .s("q", "miroir")
@@ -1852,11 +2233,18 @@ pub fn executer(cfg: Config) -> i32 {
                     };
                     match r {
                         Ok(_) => supprimes.push(p.to_string_lossy().into_owned()),
-                        Err(x) => etat.remarque(format!("Non supprimé (miroir) {} : {}", p.display(), message_io(&x))),
+                        Err(x) => etat.remarque(format!(
+                            "Non supprimé (miroir) {} : {}",
+                            p.display(),
+                            message_io(&x)
+                        )),
                     }
                 }
             } else {
-                etat.remarque(format!("Miroir : {} élément(s) en trop laissé(s) dans la destination", a_supprimer.len()));
+                etat.remarque(format!(
+                    "Miroir : {} élément(s) en trop laissé(s) dans la destination",
+                    a_supprimer.len()
+                ));
             }
         }
     }
@@ -1882,7 +2270,12 @@ pub fn executer(cfg: Config) -> i32 {
     let erreurs = !plan.incomplets.is_empty()
         || etat.erreurs_planification.load(Relaxed) > 0
         || !indices(ctx, &["echec_copie", "echec_verif", "echec_nettoyage"]).is_empty();
-    fin(ctx, if erreurs { "erreurs" } else { "ok" }, &supprimes, rapporteur)
+    fin(
+        ctx,
+        if erreurs { "erreurs" } else { "ok" },
+        &supprimes,
+        rapporteur,
+    )
 }
 
 fn collecter_miroir(ctx: &Ctx, src: &Path, dst: &Path, out: &mut Vec<PathBuf>) -> bool {
@@ -1914,7 +2307,9 @@ fn collecter_miroir(ctx: &Ctx, src: &Path, dst: &Path, out: &mut Vec<PathBuf>) -
         match (fs::symlink_metadata(&s), fs::symlink_metadata(&d)) {
             (Err(e), Ok(_)) if e.kind() == io::ErrorKind::NotFound => out.push(d),
             (Err(_), _) | (_, Err(_)) => complet = false,
-            (Ok(ms), Ok(md)) if ms.is_dir() && md.is_dir() && !collecter_miroir(ctx, &s, &d, out) => {
+            (Ok(ms), Ok(md))
+                if ms.is_dir() && md.is_dir() && !collecter_miroir(ctx, &s, &d, out) =>
+            {
                 complet = false;
             }
             _ => {}
@@ -1945,10 +2340,19 @@ fn verifier(cfg: Config) -> i32 {
     if let Some(avertissement) = avertissement_attendu {
         etat.remarque(avertissement);
     }
-    let premier = cfg.sources.first().cloned().or_else(|| attendus_cles.first().cloned()).unwrap_or_else(|| PathBuf::from("/"));
+    let premier = cfg
+        .sources
+        .first()
+        .cloned()
+        .or_else(|| attendus_cles.first().cloned())
+        .unwrap_or_else(|| PathBuf::from("/"));
     let st = systeme::stockage(&premier);
     let reseau = st.genre != Genre::Local;
-    let fils = if st.genre == Genre::Mtp { 1 } else { cfg.fils.max(1) };
+    let fils = if st.genre == Genre::Mtp {
+        1
+    } else {
+        cfg.fils.max(1)
+    };
     let algo = AtomicU8::new(code_algo(cfg.algo));
     let ctx: &'static Ctx = Box::leak(Box::new(Ctx {
         dest: st,
@@ -1962,10 +2366,21 @@ fn verifier(cfg: Config) -> i32 {
         prochain_sauvegarde: AtomicU64::new(0),
         cfg,
     }));
-    etat.emettre(Obj::new().s("t", "debut").s("id", &ctx.cfg.id).s("mode", "verifier").b("strict", true).n("fils", fils as u64).fin());
-    let rapporteur = etat.lancer_rapporteur(reseau, Box::new(move |r| {
-        ecrire_historique(ctx, r, &[]);
-    }));
+    etat.emettre(
+        Obj::new()
+            .s("t", "debut")
+            .s("id", &ctx.cfg.id)
+            .s("mode", "verifier")
+            .b("strict", true)
+            .n("fils", fils as u64)
+            .fin(),
+    );
+    let rapporteur = etat.lancer_rapporteur(
+        reseau,
+        Box::new(move |r| {
+            ecrire_historique(ctx, r, &[]);
+        }),
+    );
     etat.phase("preparation");
     let mut a_verifier: Vec<(usize, Algo)> = Vec::new();
     let mut pile: Vec<PathBuf> = ctx.cfg.sources.clone();
@@ -1985,7 +2400,11 @@ fn verifier(cfg: Config) -> i32 {
             // Comme parcourir() à la copie : un dossier dont le nom matche un
             // motif --exclure n'est pas descendu. Les exclusions automatiques
             // (fichiers temporaires, sauvegardes) restent propres aux fichiers.
-            let nom = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let nom = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             if ctx.exclu(&nom) {
                 etat.exclus.fetch_add(1, Relaxed);
                 continue;
@@ -2007,16 +2426,22 @@ fn verifier(cfg: Config) -> i32 {
                     v.reverse();
                     pile.extend(v);
                 }
-                Err(x) => {
-                    etat.erreur_planification(format!("Dossier illisible {} : {}", p.display(), message_io(&x)))
-                }
+                Err(x) => etat.erreur_planification(format!(
+                    "Dossier illisible {} : {}",
+                    p.display(),
+                    message_io(&x)
+                )),
             }
             continue;
         }
         if !m.is_file() {
             continue;
         }
-        let nom = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let nom = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if ctx.exclu(&nom) {
             etat.exclus.fetch_add(1, Relaxed);
             continue;
@@ -2031,7 +2456,17 @@ fn verifier(cfg: Config) -> i32 {
         {
             continue;
         }
-        let mut f = Fichier { src: p.clone(), dst: p.clone(), taille: m.len(), source: None, h_src: None, h_dst: None, etat: "prevu", analyse: false, message: String::new() };
+        let mut f = Fichier {
+            src: p.clone(),
+            dst: p.clone(),
+            taille: m.len(),
+            source: None,
+            h_src: None,
+            h_dst: None,
+            etat: "prevu",
+            analyse: false,
+            message: String::new(),
+        };
         let attendu = attendus.get(&p).cloned().or_else(|| {
             let v = systeme::lire_attribut(&p)?;
             let mut it = v.split(':');
@@ -2070,7 +2505,11 @@ fn verifier(cfg: Config) -> i32 {
     etat.phase("verification");
     // Plusieurs algorithmes possibles : on regroupe par algorithme.
     for algo in [Algo::B2, Algo::Sha256] {
-        let liste: Vec<usize> = a_verifier.iter().filter(|(_, a)| *a == algo).map(|(i, _)| *i).collect();
+        let liste: Vec<usize> = a_verifier
+            .iter()
+            .filter(|(_, a)| *a == algo)
+            .map(|(i, _)| *i)
+            .collect();
         if liste.is_empty() {
             continue;
         }
@@ -2083,7 +2522,13 @@ fn verifier(cfg: Config) -> i32 {
     // Un fichier « modifie » ou « sans_empreinte » n'a pas été vérifié : ce
     // n'est pas un « ok ». Les états restent distingués dans les événements,
     // seul le résultat final change.
-    let probleme = !indices(ctx, &["corrompu", "illisible", "modifie", "sans_empreinte"]).is_empty()
+    let probleme = !indices(ctx, &["corrompu", "illisible", "modifie", "sans_empreinte"])
+        .is_empty()
         || etat.erreurs_planification.load(Relaxed) > 0;
-    fin(ctx, if probleme { "erreurs" } else { "ok" }, &[], rapporteur)
+    fin(
+        ctx,
+        if probleme { "erreurs" } else { "ok" },
+        &[],
+        rapporteur,
+    )
 }

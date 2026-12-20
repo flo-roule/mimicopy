@@ -9,8 +9,15 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
 extern "C" {
-    fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, flags: c_int) -> c_int;
-    fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize) -> isize;
+    fn setxattr(
+        path: *const c_char,
+        name: *const c_char,
+        value: *const c_void,
+        size: usize,
+        flags: c_int,
+    ) -> c_int;
+    fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize)
+        -> isize;
     fn posix_fadvise(fd: c_int, offset: i64, len: i64, advice: c_int) -> c_int;
     fn syncfs(fd: c_int) -> c_int;
 }
@@ -24,8 +31,18 @@ fn cchemin(p: &Path) -> Option<CString> {
 }
 
 pub fn ecrire_attribut(p: &Path, valeur: &str) -> bool {
-    let (Some(c), Ok(n)) = (cchemin(p), CString::new(ATTRIBUT)) else { return false };
-    unsafe { setxattr(c.as_ptr(), n.as_ptr(), valeur.as_ptr() as *const c_void, valeur.len(), 0) == 0 }
+    let (Some(c), Ok(n)) = (cchemin(p), CString::new(ATTRIBUT)) else {
+        return false;
+    };
+    unsafe {
+        setxattr(
+            c.as_ptr(),
+            n.as_ptr(),
+            valeur.as_ptr() as *const c_void,
+            valeur.len(),
+            0,
+        ) == 0
+    }
 }
 
 pub fn lire_attribut(p: &Path) -> Option<String> {
@@ -33,7 +50,14 @@ pub fn lire_attribut(p: &Path) -> Option<String> {
     for nom in [ATTRIBUT, ANCIEN_ATTRIBUT] {
         let n = CString::new(nom).ok()?;
         let mut buf = vec![0u8; 512];
-        let r = unsafe { getxattr(c.as_ptr(), n.as_ptr(), buf.as_mut_ptr() as *mut c_void, buf.len()) };
+        let r = unsafe {
+            getxattr(
+                c.as_ptr(),
+                n.as_ptr(),
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len(),
+            )
+        };
         if r > 0 {
             buf.truncate(r as usize);
             return String::from_utf8(buf).ok();
@@ -75,7 +99,9 @@ fn desechapper(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'\\' && i + 4 <= b.len() {
-            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 4]).unwrap_or(""), 8) {
+            if let Ok(v) =
+                u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 4]).unwrap_or(""), 8)
+            {
                 out.push(v);
                 i += 4;
                 continue;
@@ -92,7 +118,9 @@ pub fn montage_de(p: &Path) -> Option<Montage> {
     let mut meilleur: Option<Montage> = None;
     for ligne in contenu.lines() {
         let champs: Vec<&str> = ligne.split(' ').collect();
-        let Some(sep) = champs.iter().position(|c| *c == "-") else { continue };
+        let Some(sep) = champs.iter().position(|c| *c == "-") else {
+            continue;
+        };
         if champs.len() < 5 || champs.len() < sep + 3 {
             continue;
         }
@@ -100,7 +128,9 @@ pub fn montage_de(p: &Path) -> Option<Montage> {
         if !p.starts_with(&point) {
             continue;
         }
-        let plus_long = meilleur.as_ref().is_none_or(|m| point.as_os_str().len() >= m.point.as_os_str().len());
+        let plus_long = meilleur
+            .as_ref()
+            .is_none_or(|m| point.as_os_str().len() >= m.point.as_os_str().len());
         if plus_long {
             meilleur = Some(Montage {
                 point,
@@ -150,13 +180,15 @@ fn gvfs_genre(p: &Path) -> Option<Genre> {
         return None;
     }
     let reste = &s[i + 6..];
-    Some(if reste.starts_with("mtp:") || reste.starts_with("gphoto2:") {
-        Genre::Mtp
-    } else if reste.starts_with("google-drive:") || reste.starts_with("onedrive:") {
-        Genre::Cloud
-    } else {
-        Genre::Partage
-    })
+    Some(
+        if reste.starts_with("mtp:") || reste.starts_with("gphoto2:") {
+            Genre::Mtp
+        } else if reste.starts_with("google-drive:") || reste.starts_with("onedrive:") {
+            Genre::Cloud
+        } else {
+            Genre::Partage
+        },
+    )
 }
 
 fn amovible(p: &Path, m: &Option<Montage>) -> bool {
@@ -165,15 +197,24 @@ fn amovible(p: &Path, m: &Option<Montage>) -> bool {
         return true;
     }
     let Some(m) = m else { return false };
-    let Some(nom) = m.source.strip_prefix("/dev/") else { return false };
+    let Some(nom) = m.source.strip_prefix("/dev/") else {
+        return false;
+    };
     let base = PathBuf::from("/sys/class/block").join(nom);
     if let Ok(reel) = fs::canonicalize(&base) {
         if reel.to_string_lossy().contains("/usb") {
             return true;
         }
-        let disque = if reel.join("partition").exists() { reel.parent().map(|x| x.to_path_buf()) } else { Some(reel) };
+        let disque = if reel.join("partition").exists() {
+            reel.parent().map(|x| x.to_path_buf())
+        } else {
+            Some(reel)
+        };
         if let Some(d) = disque {
-            if fs::read_to_string(d.join("removable")).map(|v| v.trim() == "1").unwrap_or(false) {
+            if fs::read_to_string(d.join("removable"))
+                .map(|v| v.trim() == "1")
+                .unwrap_or(false)
+            {
                 return true;
             }
         }
@@ -187,7 +228,19 @@ pub fn stockage(p: &Path) -> Stockage {
     let genre = gvfs_genre(p).unwrap_or_else(|| {
         let t = fstype.as_str();
         if t.starts_with("nfs")
-            || matches!(t, "cifs" | "smb3" | "smbfs" | "9p" | "afs" | "ceph" | "glusterfs" | "fuse.sshfs" | "davfs" | "fuse.davfs2")
+            || matches!(
+                t,
+                "cifs"
+                    | "smb3"
+                    | "smbfs"
+                    | "9p"
+                    | "afs"
+                    | "ceph"
+                    | "glusterfs"
+                    | "fuse.sshfs"
+                    | "davfs"
+                    | "fuse.davfs2"
+            )
         {
             Genre::Partage
         } else if t == "fuse" || (t.starts_with("fuse.") && t != "fuse.gvfsd-fuse") {
@@ -198,22 +251,43 @@ pub fn stockage(p: &Path) -> Stockage {
     });
     let non_posix = matches!(
         fstype.as_str(),
-        "vfat" | "msdos" | "exfat" | "ntfs" | "ntfs3" | "fuseblk" | "cifs" | "smb3" | "smbfs" | "fuse.gvfsd-fuse"
+        "vfat"
+            | "msdos"
+            | "exfat"
+            | "ntfs"
+            | "ntfs3"
+            | "fuseblk"
+            | "cifs"
+            | "smb3"
+            | "smbfs"
+            | "fuse.gvfsd-fuse"
     );
     let posix = !non_posix && matches!(genre, Genre::Local | Genre::Partage);
-    Stockage { genre, posix, amovible: amovible(p, &m), fstype }
+    Stockage {
+        genre,
+        posix,
+        amovible: amovible(p, &m),
+        fstype,
+    }
 }
 
 /// Octets reçus et envoyés par les interfaces réseau (hors boucle locale).
 pub fn octets_reseau() -> (u64, u64) {
-    let Ok(c) = fs::read_to_string("/proc/net/dev") else { return (0, 0) };
+    let Ok(c) = fs::read_to_string("/proc/net/dev") else {
+        return (0, 0);
+    };
     let (mut rx, mut tx) = (0u64, 0u64);
     for l in c.lines().skip(2) {
-        let Some((nom, reste)) = l.split_once(':') else { continue };
+        let Some((nom, reste)) = l.split_once(':') else {
+            continue;
+        };
         if nom.trim() == "lo" {
             continue;
         }
-        let v: Vec<u64> = reste.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        let v: Vec<u64> = reste
+            .split_whitespace()
+            .filter_map(|x| x.parse().ok())
+            .collect();
         if v.len() >= 9 {
             rx += v[0];
             tx += v[8];
@@ -224,7 +298,9 @@ pub fn octets_reseau() -> (u64, u64) {
 
 /// Données en attente d'écriture, tous disques confondus.
 pub fn octets_a_ecrire() -> u64 {
-    let Ok(c) = fs::read_to_string("/proc/meminfo") else { return 0 };
+    let Ok(c) = fs::read_to_string("/proc/meminfo") else {
+        return 0;
+    };
     c.lines()
         .filter(|l| l.starts_with("Dirty:") || l.starts_with("Writeback:"))
         .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
