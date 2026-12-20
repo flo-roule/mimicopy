@@ -88,24 +88,31 @@ explicitement en argument (écart assumé avec `copier`).
 
 ### 2.3 — Valider la configuration Python
 
-**Effort : S.**
-
-**Problème actuel :** `charger_config()` dans `cs_noyau.py:67` fusionne silencieusement le
-JSON lu avec les défauts sans valider les types. Une valeur `"essais": "deux"` (string au
-lieu de int) ou `"limite": -1` passerait jusqu'au moteur Rust qui planterait ou adopterait
-un comportement inattendu.
+**Effort : S. Statut : terminé (revue à froid, OK pour intégrer).**
 
 **Critères d'acceptation :**
 
-- [ ] `charger_config()` valide chaque clé : type attendu, bornes (ex: `essais` ∈ [0, 10],
-      `limite` ≥ 0, `attente_reseau` ∈ [0, 14400]).
-- [ ] Une valeur invalide est remplacée par le défaut et une remarque est journalisée
-      (print sur stderr, pas de crash).
-- [ ] Les `favoris` non-strings sont filtrés (déjà fait) et les chemins invalides aussi.
-- [ ] Test Python : `test_noyau.py` — injecte un config.json avec des valeurs invalides,
-      vérifie que `charger_config()` retourne les défauts pour ces clés.
+- [x] `charger_config()` valide chaque clé : type attendu, bornes (référentiel
+      `BORNES`/`CHOIX`/`INTERRUPTEURS`/`LISTES_CHAINES` dans `cs_noyau.py`, bornes alignées
+      sur `FenetrePreferences`) ; test de couverture verrouillant que toute clé de
+      `DEFAUTS` est dans le référentiel.
+- [x] Une valeur invalide est remplacée par le défaut et journalisée sur stderr, sans
+      crash ni réécriture du fichier ; config absente/illisible inchangée (défauts,
+      silencieux).
+- [x] Favoris filtrés : chaînes non vides **et chemins absolus** (justifié : créés via
+      `Gtk.FileDialog`, consommés depuis des CWD imprévisibles — app, icône, extension).
+      `exclusions` : non-chaînes et chaînes vides filtrées.
+- [x] Tests Python : `tests/test_noyau.py` classe `TestValidationConfig` (20 nouveaux
+      tests, 29 au total), config injectée en répertoire temporaire.
+- [x] Retouche post-revue : borne haute de `limite` = 2⁶⁴−1 (max u64) — au-delà, le
+      `parse::<u64>()` du moteur échouait et retombait sur débit illimité silencieux.
 
-**Fichiers :** `app/cs_noyau.py` (fonction `charger_config`), `tests/test_noyau.py`.
+**Reste à arbitrer (signalé par la revue, non traité)** : `mimicopy_nautilus.py` a son
+propre lecteur `config()` sans validation (incohérence entre processus — lot dédié à
+envisager) ; floats intégraux JSON rejetés (stricteté assumée, aucun écrivain du dépôt
+n'en produit) ; duplication du référentiel de bornes avec `cs_app.py` (source unique à
+envisager) ; `_migrer()` s'exécute à l'import de `cs_noyau` et peut renommer le vrai
+`~/.config/copie-securisee` — **à traiter dans le lot 3.1** (isolation des tests).
 
 ### 2.4 — Garantir la libération de la file avec `try/finally`
 
@@ -310,7 +317,7 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 - [x] Lot 2.1 terminé, vérifié, revu à froid et commité (avec extension M1/M2/M3 validée).
 - [x] Lot 2.2 terminé, vérifié, revu à froid et commité (avec extensions validées :
       dossier illisible, exclusions dans verifier).
-- [ ] Lot 2.3 terminé, vérifié, revu à froid et commité.
+- [x] Lot 2.3 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.4 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.5 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.6 terminé, vérifié, revu à froid et commité.

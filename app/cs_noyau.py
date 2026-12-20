@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from urllib.parse import unquote, urlparse
@@ -57,6 +58,26 @@ DEFAUTS = {
     "historique_jours": 365,
 }
 
+# Référentiel de validation (lot 2.3) : les bornes sont celles de FenetrePreferences
+# dans cs_app.py, sauf la borne haute de limite = max u64 (parse::<u64>() du moteur
+# Rust, qui retombe sur 0 = illimité au-delà). attente_reseau est stocké en secondes
+# (0-240 min dans les préférences).
+BORNES = {
+    "essais": (0, 10),
+    "fils": (0, 16),
+    "limite": (0, 2**64 - 1),  # max u64, cohérence avec le type Rust du moteur
+    "attente_reseau": (0, 14400),
+    "historique_jours": (0, 3650),
+}
+CHOIX = {
+    "algo": ("b2", "sha256"),
+    "conflit": ("demander", "intelligent", "ignorer", "recent", "ecraser", "renommer"),
+    "conflit_different": ("renommer", "ignorer", "recent", "ecraser"),
+}
+INTERRUPTEURS = ("strict", "fichier_empreintes", "notifications", "fermer_si_succes",
+                 "menu_coller", "menu_verifier", "icone_au_demarrage")
+LISTES_CHAINES = ("exclusions", "favoris")
+
 
 def moteur():
     """Chemin du moteur Rust : à côté de ce fichier, sinon dans le PATH."""
@@ -68,16 +89,52 @@ def moteur():
 
 # ----------------------------------------------------------------- réglages --
 
+def _valeur_valide(cle, v):
+    """Type et bornes attendus pour la clé (référentiel : préférences, cs_app.py)."""
+    if cle in INTERRUPTEURS:
+        return isinstance(v, bool)
+    if cle in BORNES:
+        # bool est une sous-classe de int : un booléen n'est pas un entier valide
+        if isinstance(v, bool) or not isinstance(v, int):
+            return False
+        mini, maxi = BORNES[cle]
+        return mini <= v and (maxi is None or v <= maxi)
+    if cle in CHOIX:
+        return isinstance(v, str) and v in CHOIX[cle]
+    if cle in LISTES_CHAINES:
+        return isinstance(v, list)
+    return True
+
+
 def charger_config():
+    """Lit config.json, fusionne avec DEFAUTS en validant chaque clé.
+
+    Une valeur invalide (type, bornes, énumération) est remplacée par le défaut
+    et signalée sur stderr, sans crash ni réécriture du fichier. Config absente
+    ou illisible : défauts, silencieusement (comportement inchangé).
+    """
     cfg = dict(DEFAUTS)
     try:
         with open(CONFIG, encoding="utf-8") as f:
             lu = json.load(f)
         if isinstance(lu, dict):
-            cfg.update({k: v for k, v in lu.items() if k in DEFAUTS})
+            for cle, v in lu.items():
+                if cle not in DEFAUTS:
+                    continue
+                if _valeur_valide(cle, v):
+                    cfg[cle] = v
+                else:
+                    print(f"mimicopy : config : {cle} = {v!r} invalide, défaut conservé",
+                          file=sys.stderr)
     except (OSError, ValueError):
         pass
-    cfg["favoris"] = [f for f in cfg.get("favoris", []) if isinstance(f, str)]
+    # Éléments de listes : filtrés dans des listes neuves, sans jamais muter
+    # DEFAUTS (dict(DEFAUTS) est superficiel). Favoris : chaînes non vides et
+    # chemins absolus — un favori relatif serait résolu contre le répertoire
+    # courant, imprévisible selon le processus (app, icône, extension Fichiers).
+    cfg["exclusions"] = [x for x in cfg["exclusions"] if isinstance(x, str) and x.strip()]
+    cfg["favoris"] = [x for x in cfg["favoris"]
+                      if isinstance(x, str) and x.strip() and os.path.isabs(x)]
     return cfg
 
 
