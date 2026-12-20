@@ -1,7 +1,9 @@
 //! État partagé entre les fils d'exécution, événements et commandes.
 
 use crate::json::Obj;
+use std::fs;
 use std::io::{self, BufRead, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 use std::sync::mpsc::{channel, Receiver};
@@ -10,10 +12,46 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug)]
+pub struct MetaSource {
+    dev: u64,
+    ino: u64,
+    taille: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+impl MetaSource {
+    pub fn depuis(m: &fs::Metadata) -> Self {
+        Self {
+            dev: m.dev(),
+            ino: m.ino(),
+            taille: m.len(),
+            mtime: m.mtime(),
+            mtime_nsec: m.mtime_nsec(),
+            ctime: m.ctime(),
+            ctime_nsec: m.ctime_nsec(),
+        }
+    }
+
+    pub fn identique(&self, m: &fs::Metadata) -> bool {
+        self.dev == m.dev()
+            && self.ino == m.ino()
+            && self.taille == m.len()
+            && self.mtime == m.mtime()
+            && self.mtime_nsec == m.mtime_nsec()
+            && self.ctime == m.ctime()
+            && self.ctime_nsec == m.ctime_nsec()
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Fichier {
     pub src: PathBuf,
     pub dst: PathBuf,
     pub taille: u64,
+    pub source: Option<MetaSource>,
     pub h_src: Option<String>,
     pub h_dst: Option<String>,
     pub etat: &'static str,

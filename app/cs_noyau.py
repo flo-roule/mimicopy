@@ -137,6 +137,7 @@ ETATS_FICHIER = {
     "deplace_direct": "déplacé (même disque)",
     "echec_copie": "échec de la copie",
     "echec_verif": "empreinte différente",
+    "echec_nettoyage": "original conservé, suppression impossible",
     "corrompu": "CORROMPU",
     "illisible": "illisible",
     "modifie": "modifié depuis la copie",
@@ -144,7 +145,7 @@ ETATS_FICHIER = {
     "garde": "différent, laissé tel quel",
 }
 
-ETATS_ECHEC = {"echec_copie", "echec_verif", "corrompu", "illisible"}
+ETATS_ECHEC = {"echec_copie", "echec_verif", "echec_nettoyage", "corrompu", "illisible"}
 
 
 # -------------------------------------------------------- presse-papiers --
