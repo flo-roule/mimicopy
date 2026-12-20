@@ -43,8 +43,35 @@ installer_paquets() {
   esac
 }
 
+# Paquets recommandés (non bloquants) : remplit les tableaux globaux OPTIONS et
+# OPTIONS_TXT avec les paquets absents et les fonctionnalités qu'ils apportent.
+paquets_options() {
+  OPTIONS=(); OPTIONS_TXT=()
+  command -v dpkg-query >/dev/null 2>&1 || return 0
+  paquet_installe gir1.2-gtk-3.0 \
+    || { OPTIONS+=(gir1.2-gtk-3.0); OPTIONS_TXT+=("icône de la barre du haut"); }
+  paquet_installe gir1.2-ayatanaappindicator3-0.1 \
+    || { OPTIONS+=(gir1.2-ayatanaappindicator3-0.1); OPTIONS_TXT+=("icône de la barre du haut"); }
+  paquet_installe gnome-shell-extension-appindicator \
+    || { OPTIONS+=(gnome-shell-extension-appindicator); OPTIONS_TXT+=("affichage des icônes dans la barre du haut"); }
+  paquet_installe python3-nautilus \
+    || { OPTIONS+=(python3-nautilus); OPTIONS_TXT+=("actions dans le clic droit de Fichiers"); }
+  paquet_installe gvfs-fuse \
+    || { OPTIONS+=(gvfs-fuse); OPTIONS_TXT+=("partages réseau, Freebox, téléphones (MTP) ouverts dans Fichiers"); }
+}
+
+# Avertissement non bloquant listant les fonctionnalités absentes (options manquantes).
+afficher_options_manquantes() {
+  local i
+  (( ${#OPTIONS[@]} )) || return 0
+  echo
+  echo "Attention : paquets recommandés absents, fonctionnalités qui ne marcheront pas :"
+  for i in "${!OPTIONS[@]}"; do printf '  - %-36s %s\n' "${OPTIONS[$i]}" "${OPTIONS_TXT[$i]}"; done
+  echo "Mimicopy fonctionne sans eux. Pour les ajouter : sudo apt install ${OPTIONS[*]}"
+}
+
 verifier_dependances() {
-  local requis=() requis_txt=() options=() options_txt=() p
+  local requis=() requis_txt=() p
   if ! command -v apt-get >/dev/null 2>&1 || ! command -v dpkg-query >/dev/null 2>&1; then
     echo "Système sans apt : installez vous-même python3-gi, GTK 4 (introspection), AppIndicator et nautilus-python."
     return 0
@@ -52,18 +79,9 @@ verifier_dependances() {
   for p in python3-gi gir1.2-gtk-4.0; do
     paquet_installe "$p" || { requis+=("$p"); requis_txt+=("fenêtres de l'application (GTK 4)"); }
   done
-  paquet_installe gir1.2-gtk-3.0 \
-    || { options+=(gir1.2-gtk-3.0); options_txt+=("icône de la barre du haut"); }
-  paquet_installe gir1.2-ayatanaappindicator3-0.1 \
-    || { options+=(gir1.2-ayatanaappindicator3-0.1); options_txt+=("icône de la barre du haut"); }
-  paquet_installe gnome-shell-extension-appindicator \
-    || { options+=(gnome-shell-extension-appindicator); options_txt+=("affichage des icônes dans la barre du haut"); }
-  paquet_installe python3-nautilus \
-    || { options+=(python3-nautilus); options_txt+=("actions dans le clic droit de Fichiers"); }
-  paquet_installe gvfs-fuse \
-    || { options+=(gvfs-fuse); options_txt+=("partages réseau, Freebox, téléphones (MTP) ouverts dans Fichiers"); }
+  paquets_options
 
-  if (( ${#requis[@]} + ${#options[@]} == 0 )); then
+  if (( ${#requis[@]} + ${#OPTIONS[@]} == 0 )); then
     echo "Toutes les dépendances sont déjà installées."
     return 0
   fi
@@ -73,32 +91,47 @@ verifier_dependances() {
     echo "  Indispensables :"
     for i in "${!requis[@]}"; do printf '    %-36s %s\n' "${requis[$i]}" "${requis_txt[$i]}"; done
   fi
-  if (( ${#options[@]} )); then
+  if (( ${#OPTIONS[@]} )); then
     echo "  Recommandés :"
-    for i in "${!options[@]}"; do printf '    %-36s %s\n' "${options[$i]}" "${options_txt[$i]}"; done
+    for i in "${!OPTIONS[@]}"; do printf '    %-36s %s\n' "${OPTIONS[$i]}" "${OPTIONS_TXT[$i]}"; done
   fi
   echo
-  if ! { : </dev/tty; } 2>/dev/null; then
-    echo "Pas de terminal pour vous demander votre accord. Pour les installer :"
-    echo "  sudo apt install ${requis[*]} ${options[*]}"
-    (( ${#requis[@]} == 0 )) || exit 1
-    return 0
-  fi
-  [[ -n "$SUDO" ]] && echo "L'installation passe par sudo : votre mot de passe vous sera demandé."
-  local choix liste=()
-  if (( ${#requis[@]} && ${#options[@]} )); then
-    choix="$(demander "Installer [t]out, seulement les [i]ndispensables, ou [r]ien ? [T/i/r]" t)"
-    case "$choix" in
-      t*) liste=("${requis[@]}" "${options[@]}") ;;
-      i*) liste=("${requis[@]}") ;;
-    esac
+  if { : </dev/tty; } 2>/dev/null; then
+    [[ -n "$SUDO" ]] && echo "L'installation passe par sudo : votre mot de passe vous sera demandé."
+    local choix liste=()
+    if (( ${#requis[@]} && ${#OPTIONS[@]} )); then
+      choix="$(demander "Installer [t]out, seulement les [i]ndispensables, ou [r]ien ? [T/i/r]" t)"
+      case "$choix" in
+        t*) liste=("${requis[@]}" "${OPTIONS[@]}") ;;
+        i*) liste=("${requis[@]}") ;;
+      esac
+    else
+      choix="$(demander "Installer ces paquets ? [O/n]" o)"
+      case "$choix" in o*|y*) liste=("${requis[@]}" "${OPTIONS[@]}") ;; esac
+    fi
+    if (( ${#liste[@]} )); then
+      installer_paquets "${liste[@]}" || echo "Les paquets n'ont pas pu être installés."
+    fi
   else
-    choix="$(demander "Installer ces paquets ? [O/n]" o)"
-    case "$choix" in o*|y*) liste=("${requis[@]}" "${options[@]}") ;; esac
+    echo "Pas de terminal pour vous demander votre accord. Pour les installer :"
+    echo "  sudo apt install ${requis[*]} ${OPTIONS[*]}"
   fi
-  if (( ${#liste[@]} )); then
-    installer_paquets "${liste[@]}" || echo "Les paquets n'ont pas pu être installés."
+  # Revérification après le choix de l'utilisateur : un paquet indispensable
+  # encore absent rend l'application inutilisable → échec de l'installation ;
+  # les options restent non bloquantes mais sont signalées.
+  local manquants=()
+  for p in "${requis[@]}"; do
+    paquet_installe "$p" || manquants+=("$p")
+  done
+  if (( ${#manquants[@]} )); then
+    echo >&2
+    echo "ERREUR : paquets indispensables absents : ${manquants[*]}" >&2
+    echo "Mimicopy ne peut pas fonctionner sans eux : installation interrompue." >&2
+    echo "Pour les installer puis relancer :  sudo apt install ${manquants[*]}" >&2
+    exit 1
   fi
+  paquets_options
+  afficher_options_manquantes
   return 0
 }
 
@@ -169,6 +202,8 @@ fi
 if [[ "$OPTION" == "--sans-dependances" ]]; then
   python3 -c 'import gi; gi.require_version("Gtk", "4.0")' 2>/dev/null \
     || { echo "GTK 4 pour Python est indispensable :  sudo apt install python3-gi gir1.2-gtk-4.0"; exit 1; }
+  paquets_options
+  afficher_options_manquantes
 else
   verifier_dependances
 fi
@@ -182,7 +217,7 @@ if ! "$MOTEUR" --version >/dev/null 2>&1; then
     echo "Rust est nécessaire pour cela : https://rustup.rs (puis relancez l'installateur)."
     exit 1
   fi
-  (cd "$ICI/moteur" && cargo build --release)
+  (cd "$ICI/moteur" && cargo build --release --locked)
   MOTEUR="$ICI/moteur/target/release/mimicopy-moteur"
 fi
 

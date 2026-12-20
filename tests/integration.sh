@@ -47,7 +47,7 @@ MOTEUR="moteur/target/release/mimicopy-moteur"
 
 if [ ! -f "$MOTEUR" ]; then
     echo "== Compilation du moteur pour les tests d'intégration =="
-    cargo build --release --manifest-path moteur/Cargo.toml
+    cargo build --release --locked --manifest-path moteur/Cargo.toml
 fi
 
 # Lot 3.1 — isolation du HOME : le moteur écrit par défaut son historique dans

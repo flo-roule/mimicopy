@@ -89,9 +89,34 @@ ses fichiers : la revérification passe par l'historique.
 
 ## Sources
 
-Le moteur (`moteur/`) est en Rust, sans aucune dépendance externe :
-`cd moteur && cargo build --release`. L'installateur le compile tout seul si le binaire
-fourni ne fonctionne pas sur votre système.
+Le moteur (`moteur/`) est en Rust, sans aucune dépendance externe.
+
+**Construction reproductible.** Rust 1.82 ou plus récent est requis : le code utilise
+`Option::is_none_or` (stabilisé en 1.82) et `std::path::absolute` (1.79), et le
+`moteur/Cargo.lock` commité est au format v4, lisible à partir de Cargo 1.78.
+(Vérifié : le build échoue avec Rust 1.78, réussit avec 1.82 et 1.100.) Commande
+exacte :
+
+```bash
+cd moteur && cargo build --release --locked
+```
+
+`--locked` interdit toute résolution de nouvelle version : le build s'appuie
+uniquement sur le `Cargo.lock` commité. Pour vérifier un binaire :
+
+```bash
+sha256sum moteur/target/release/mimicopy-moteur
+```
+
+Reconstruisez dans une seconde copie du même commit, **avec la même version de
+Rust**, et comparez les deux sommes (constaté avec rustc 1.100.1 : trois builds
+menés dans trois dossiers différents donnent le même sha256 ; deux versions de
+Rust différentes donnent des binaires différents, c'est normal). Le binaire
+distribué dans les tarballs de release (`bin/mimicopy-moteur`, non versionné dans
+git) se compare de la même façon : `sha256sum bin/mimicopy-moteur`.
+
+L'installateur compile le moteur avec cette même commande si le binaire fourni ne
+fonctionne pas sur votre système.
 
 ## Développement
 

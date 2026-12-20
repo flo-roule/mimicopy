@@ -49,16 +49,17 @@ chemins_home_reel > "$BAC/home-avant.txt"
 # ---------------------------------------------------------------------------
 
 echo "== Compilation du moteur Rust =="
-cargo build --release --manifest-path moteur/Cargo.toml 2>&1
+# --locked (lot 3.4) : Cargo.lock est versionné, le build ne doit pas le modifier
+cargo build --release --locked --manifest-path moteur/Cargo.toml 2>&1
 
 echo "== Tests unitaires Rust =="
-en_isolation cargo test --manifest-path moteur/Cargo.toml 2>&1
+en_isolation cargo test --locked --manifest-path moteur/Cargo.toml 2>&1
 
 echo "== Tests unitaires Python =="
 en_isolation python3 -m unittest discover -s tests -v 2>&1
 
 echo "== Lint Rust (clippy) =="
-cargo clippy --manifest-path moteur/Cargo.toml -- -D warnings 2>&1
+cargo clippy --locked --manifest-path moteur/Cargo.toml -- -D warnings 2>&1
 
 echo "== Lint Python (ruff) =="
 ruff check app/ tests/ 2>&1

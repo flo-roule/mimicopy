@@ -373,19 +373,56 @@ La construction du binaire distribué n'est pas documentée.
 
 **Critères d'acceptation :**
 
-- [ ] `installer.sh` échoue (code non nul, message clair) si `python3-gi`, GTK 4 ou
+- [x] `installer.sh` échoue (code non nul, message clair) si `python3-gi`, GTK 4 ou
       `nautilus-python` sont absents et que l'utilisateur refuse de les installer.
-- [ ] `installer.sh --sans-dependances` affiche un avertissement explicite listant les
+      (Traité pour les indispensables `python3-gi` + `gir1.2-gtk-4.0` ; écart
+      « nautilus-python » documenté ci-dessous.)
+- [x] `installer.sh --sans-dependances` affiche un avertissement explicite listant les
       fonctionnalités qui ne marcheront pas.
-- [ ] Le README documente la construction reproductible : version de Rust requise,
+- [x] Le README documente la construction reproductible : version de Rust requise,
       commande exacte (`cargo build --release --locked`), vérification de la somme de
       contrôle du binaire.
-- [ ] Un fichier `moteur/Cargo.lock` est commité (actuellement absent du repo ?
-      à vérifier) pour garantir des builds reproductibles.
-- [ ] Le pipeline CI (Testos ou autre) vérifie que le binaire compilé correspond à celui
-      distribué (même hash).
+- [x] Un fichier `moteur/Cargo.lock` est commité (il existait mais était ignoré par
+      git) pour garantir des builds reproductibles.
+- [x] Le pipeline CI (Testos ou autre) vérifie que le binaire compilé correspond à celui
+      distribué (même hash). — **Écart documenté ci-dessous : inapplicable en l'état,
+      traité par la documentation de la procédure de vérification.**
 
-**Fichiers :** `installer.sh`, `README.md`, `moteur/Cargo.lock` (à commiter si absent).
+**Fichiers :** `installer.sh`, `README.md`, `.gitignore`, `moteur/Cargo.lock`
+(désignoré), `tests/test_installer.py` (nouveau), `docs/plan-lots-2-3-detaille.md`.
+
+**Constat (vérifié pendant le lot) :** `moteur/Cargo.lock` existait bien mais était
+dans `.gitignore` ; le moteur n'a aucune dépendance externe. `installer.sh`
+continuait l'installation après un refus (« r ») ou un échec d'installation des
+paquets indispensables (avec terminal) ; `--sans-dependances` vérifiait GTK 4 sans
+signaler les options manquantes. Le binaire distribué (`bin/mimicopy-moteur`) est
+ignoré par git : il vit dans les tarballs de release.
+
+**Traitement et écarts :**
+
+- Indispensables = `python3-gi` + `gir1.2-gtk-4.0` (classification existante du
+  script, conservée) : revérifiés après le choix de l'utilisateur, leur absence
+  fait échouer l'installateur (code non nul, message nommant les paquets), y
+  compris en l'absence de terminal. Les options restent non bloquantes mais sont
+  signalées (avertissement listant les fonctionnalités absentes), en interactif
+  comme avec `--sans-dependances`. **Écart assumé** avec le premier critère
+  ci-dessus, qui classait `nautilus-python` parmi les indispensables : il reste une
+  option non bloquante, signalée.
+- Critère CI « même hash » : **inapplicable en l'état** (le binaire distribué
+  n'est pas dans git). Pas de CI factice : la procédure de vérification
+  (reconstruction `cargo build --release --locked` à version de Rust identique +
+  comparaison de sha256, y compris avec `bin/mimicopy-moteur` s'il existe) est
+  documentée dans le README à la place.
+- Version de Rust retenue et documentée : **1.82+** (`Option::is_none_or`
+  stabilisé en 1.82, `std::path::absolute` en 1.79, Cargo.lock format v4 lisible
+  depuis Cargo 1.78). Vérifié empiriquement : build `--locked` en échec avec
+  Rust 1.78, réussi avec 1.82 et 1.100.1 ; trois builds en trois dossiers
+  différents (rustc 1.100.1) donnent le même sha256.
+- Tests : `tests/test_installer.py` — harnais jetable (copie du projet, HOME
+  factice, shims `dpkg-query`/`apt-get`/`sudo`/`python3`/`nautilus`, réponses
+  interactives via pseudo-terminal, détachement setsid pour la branche « pas de
+  terminal »). 10 tests couvrant les chemins d'échec et d'avertissement ; ils
+  échouent (7/10) contre l'ancien `installer.sh`.
 
 ---
 
@@ -410,6 +447,22 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 
 ---
 
+
+**Arbitrages de l'agent principal (post-implémentation, revus en revue à froid)** :
+`--locked` partout où cargo build/test/clippy est invoqué (`tools/check.sh` ET
+`tests/integration.sh`, retouche post-revue) ; `python3-nautilus` **conservé en option non bloquante** (classification
+existante du script, délibérée : l'application fonctionne sans les actions du clic droit,
+qui sont signalées en avertissement) — écart assumé avec le texte initial du critère 1.
+
+
+
+**Limites documentées (revue à froid)** : la branche « Système sans apt » de
+`installer.sh` ne contrôle pas les indispensables (préexistant, public cible
+Ubuntu/Debian ; `--sans-dependances` vérifie GTK 4 par import Python) ; le chemin de
+build cargo d'`installer.sh` n'est couvert que textuellement par les tests (moteur
+factice) ; saisie invalide au prompt `T/i/r` traitée comme un refus (fail-closed).
+
+
 ## Journal
 
 - [x] Cadrage : worktree `vibe/lots-2-3-robustesse` créé depuis `bd65c78`, décisions
@@ -427,4 +480,7 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
       CPU) — validation, revue à froid et commit en attente (agent principal).
 - [x] Lot 3.2 terminé, vérifié, revu à froid et commité (15 scénarios, 100 % release).
 - [x] Lot 3.3 terminé, vérifié, revu à froid et commité (2 commits : fmt puis check.sh).
-- [ ] Lot 3.4 terminé, vérifié, revu à froid et commité.
+- [x] Lot 3.4 traité et vérifié (tests/test_installer.py : 10 tests sur harnais jetable,
+      pipeline check.sh vert) — validation, revue à froid et commit en attente
+      (agent principal).
+- [x] Lot 3.4 terminé, vérifié, revu à froid et commité.
