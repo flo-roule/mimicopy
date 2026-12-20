@@ -5,14 +5,57 @@ cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
+# ---------------------------------------------------------------------------
+# Lot 3.1 — isolation du HOME pour les étapes de test.
+# Aucun test (Rust, Python, integration.sh) ne doit écrire dans le vrai HOME :
+# en_isolation lance une commande avec HOME et XDG_* pointant vers un bac à
+# sable jetable. CARGO_HOME et RUSTUP_HOME sont préservés (valeurs effectives
+# du moment, résolues AVANT le basculement) pour que cargo/rustup gardent
+# leur registry. On ne bascule pas HOME globalement : les outils installés en
+# --user (bandit, semgrep…) résolvent leurs modules depuis le vrai HOME et
+# casseraient. La comparaison avant/après en fin de script couvre tout le
+# pipeline et garantit l'absence de résidu dans les dossiers Mimicopy.
+VRAI_HOME="$HOME"
+BAC=$(mktemp -d /tmp/mimicopy-check.XXXXXX)
+trap 'rm -rf "$BAC"' EXIT
+mkdir -p "$BAC/home" "$BAC/config" "$BAC/data" "$BAC/runtime"
+chmod 700 "$BAC/runtime"
+
+en_isolation() {
+    env HOME="$BAC/home" \
+        XDG_CONFIG_HOME="$BAC/config" \
+        XDG_DATA_HOME="$BAC/data" \
+        XDG_RUNTIME_DIR="$BAC/runtime" \
+        CARGO_HOME="${CARGO_HOME:-$VRAI_HOME/.cargo}" \
+        RUSTUP_HOME="${RUSTUP_HOME:-$VRAI_HOME/.rustup}" \
+        "$@"
+}
+
+# Chemins complets des dossiers Mimicopy du vrai HOME — y compris les anciens
+# dossiers 2.0 « copie-securisee » qu'une migration sauvage renommerait.
+# Le garde-fou de fin de pipeline ne compare que les chemins NOUVEAUX (résidus
+# de test) : ignorer les modifications/suppressions évite les faux positifs si
+# l'application est utilisée pendant le pipeline (mtime, nouvel historique).
+# Limites assumées : ETAT (XDG_RUNTIME_DIR) non surveillé, XDG_* personnalisés
+# non couverts, find GNU (projet Linux/Nautilus).
+chemins_home_reel() {
+    local d
+    for d in "$VRAI_HOME/.local/share/mimicopy" "$VRAI_HOME/.config/mimicopy" \
+             "$VRAI_HOME/.local/share/copie-securisee" "$VRAI_HOME/.config/copie-securisee"; do
+        [ -d "$d" ] && find "$d" 2>/dev/null
+    done | sort
+}
+chemins_home_reel > "$BAC/home-avant.txt"
+# ---------------------------------------------------------------------------
+
 echo "== Compilation du moteur Rust =="
 cargo build --release --manifest-path moteur/Cargo.toml 2>&1
 
 echo "== Tests unitaires Rust =="
-cargo test --manifest-path moteur/Cargo.toml 2>&1
+en_isolation cargo test --manifest-path moteur/Cargo.toml 2>&1
 
 echo "== Tests unitaires Python =="
-python3 -m unittest discover -s tests -v 2>&1
+en_isolation python3 -m unittest discover -s tests -v 2>&1
 
 echo "== Lint Rust (clippy) =="
 cargo clippy --manifest-path moteur/Cargo.toml -- -D warnings 2>&1
@@ -67,6 +110,21 @@ if ! cargo fmt --manifest-path moteur/Cargo.toml -- --check 2>&1; then
 fi
 
 echo "== Tests d'intégration =="
-bash tests/integration.sh 2>&1
+en_isolation bash tests/integration.sh 2>&1
+
+echo "== Vérification : aucun résidu de test dans le vrai HOME (lot 3.1) =="
+chemins_home_reel > "$BAC/home-apres.txt"
+# comm -13 : chemins présents après et absents avant = résidus apparus pendant
+# le pipeline (fichiers comme dossiers). Une migration sauvage copie-securisee
+# -> mimicopy est détectée par les chemins nouveaux qu'elle crée.
+nouveaux=$(comm -13 "$BAC/home-avant.txt" "$BAC/home-apres.txt")
+if [ -n "$nouveaux" ]; then
+    echo "ERREUR : de nouveaux fichiers sont apparus dans les dossiers Mimicopy du vrai HOME :" >&2
+    echo "$nouveaux" >&2
+    echo "— l'isolation des tests est défaillante (lot 3.1)." >&2
+    echo "Si Mimicopy était utilisé pendant le pipeline, relancez sans l'utiliser." >&2
+    exit 1
+fi
+echo "  OK : aucun nouveau fichier dans les dossiers Mimicopy du vrai HOME"
 
 echo "== Pipeline terminé =="

@@ -25,8 +25,18 @@ LOGO = os.path.join(DOSSIER_LIB, "mimicopy-logo.png")
 VERSION = "2.1"
 
 
-def _migrer():
-    """Reprend les réglages et l'historique de la version 2.0 (« copie-securisee »)."""
+def migrer():
+    """Reprend les réglages et l'historique de la version 2.0 (« copie-securisee »).
+
+    Lot 3.1 : appelée au démarrage de l'application (cs_app.main) et de
+    l'icône (cs_icone.main), n'est plus appelée à l'import du module. Auparavant appelée en
+    tête de module, elle renommait le vrai ~/.config/copie-securisee (et
+    ~/.local/share/copie-securisee) dès qu'un processus importait cs_noyau —
+    y compris les tests (effet de bord signalé par deux revues). L'installateur
+    (installer.sh, retirer_anciennes) effectue déjà cette reprise à
+    l'installation ; cet appel est un filet de sécurité pour les mises à jour
+    sans réinstallation.
+    """
     for nouveau in (CONFIG_DIR, DONNEES):
         ancien = os.path.join(os.path.dirname(nouveau), "copie-securisee")
         if os.path.isdir(ancien) and not os.path.exists(nouveau):
@@ -34,9 +44,6 @@ def _migrer():
                 os.rename(ancien, nouveau)
             except OSError:
                 pass
-
-
-_migrer()
 
 DEFAUTS = {
     "algo": "b2",

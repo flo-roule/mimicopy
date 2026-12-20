@@ -1,15 +1,33 @@
 """Tests unitaires pour le noyau Python de Mimicopy (cs_noyau.py)."""
 
+import atexit
 import json
 import os
 import sys
 import tempfile
 import unittest
 
+# Lot 3.1 — isoler l'environnement AVANT l'import de cs_noyau : le module
+# calcule CONFIG_DIR/DONNEES/HISTORIQUE/ETAT à l'import à partir de XDG_*/HOME.
+# Sans ce bac à sable, les tests liraient la vraie configuration de
+# l'utilisateur et toute écriture non mockée irait dans le vrai HOME.
+# Ce bac à sable est commun à tout le fichier ; les classes qui écrivent
+# (config, état, données) le redoublent avec leurs propres répertoires
+# temporaires.
+_BAC = tempfile.TemporaryDirectory(prefix="mimicopy-test-noyau-")
+atexit.register(_BAC.cleanup)
+for _variable, _dossier in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
+                            ("XDG_DATA_HOME", "data"), ("XDG_RUNTIME_DIR", "runtime")):
+    _chemin = os.path.join(_BAC.name, _dossier)
+    os.makedirs(_chemin, exist_ok=True)
+    if _variable == "XDG_RUNTIME_DIR":
+        os.chmod(_chemin, 0o700)
+    os.environ[_variable] = _chemin
+
 # Ajouter le dossier app au path pour importer cs_noyau
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
-from cs_noyau import DEFAUTS, NOM, VERSION
+from cs_noyau import DEFAUTS, NOM, VERSION  # noqa: E402
 
 
 class TestConfiguration(unittest.TestCase):

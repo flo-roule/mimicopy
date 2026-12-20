@@ -212,26 +212,44 @@ y est ignoré (invocation sans sens, mineur).
 
 ### 3.1 — Isoler tous les tests avec `HOME`/`XDG_*` temporaires
 
-**Effort : M.**
+**Effort : M. Statut : terminé (revue à froid, OK + garde-fou recentré par l'agent principal).**
 
-**Problème actuel :** les tests Rust utilisent des variables d'env `CS_TEST_*` en debug et
-écrivent dans le vrai `$HOME/.local/share/mimicopy/historique/`. Les tests Python ne sont
-pas isolés non plus.
+**Audit initial (preuves par sondes)** : les tests Rust étaient déjà isolés (harnais
+`BacASable`) ; `tests/integration.sh` polluait le vrai HOME (historique du moteur) ;
+`tests/test_noyau.py` importait `cs_noyau` avec le vrai environnement, et `_migrer()` à
+l'import renommait de vrais dossiers `copie-securisee`.
 
 **Critères d'acceptation :**
 
-- [ ] Chaque test Rust utilise un `HOME` et `XDG_DATA_HOME` temporaire (via `tempfile::TempDir`
-      ou équivalent, passé en variable d'environnement au binaire de test).
-- [ ] `tools/check.sh` exporte `HOME` et `XDG_*` vers des répertoires temporaires avant de
-      lancer les tests.
-- [ ] Les tests Python (`test_noyau.py`) utilisent `tempfile.TemporaryDirectory` pour
-      `CONFIG_DIR`, `DONNEES`, `HISTORIQUE`.
-- [ ] Après `tools/check.sh`, aucun fichier résiduel dans le vrai `$HOME/.local/share/mimicopy/`.
-- [ ] Test de vérification : lancer `tools/check.sh` puis vérifier que `~/.local/share/mimicopy/`
-      ne contient aucun nouvel historique de test.
+- [x] Tests Rust : audit complet, déjà isolés, aucun changement nécessaire.
+- [x] `tests/integration.sh` : bascule `HOME`/`XDG_*` vers un bac `mktemp` **après** la
+      compilation (cargo garde son registry), trap de nettoyage étendu.
+- [x] `tests/test_noyau.py` : `HOME`/`XDG_*` temporaires définis **avant** l'import de
+      `cs_noyau` (nettoyés par `atexit`, `XDG_RUNTIME_DIR` en 0700).
+- [x] `tools/check.sh` : fonction `en_isolation` (HOME/XDG jetables, `CARGO_HOME`/
+      `RUSTUP_HOME` préservés) sur `cargo test`, `unittest`, `integration.sh` — pas de
+      bascule globale (bandit/semgrep installés en `--user` casseraient) ; garde-fou de
+      fin de pipeline comparant les dossiers Mimicopy du vrai HOME.
+- [x] `_migrer()` → `migrer()` public, **appel à l'import supprimé**, remplacé par
+      `N.migrer()` dans `cs_app.main()` et `cs_icone.main()` (tous les points d'entrée
+      vérifiés ; idempotent ; l'installateur migre déjà à l'installation).
+- [x] Preuves : pipeline complet vert, vrai HOME strictement inchangé avant/après,
+      test négatif du garde-fou (pollution détectée, rc=1).
 
-**Fichiers :** `tools/check.sh`, `tests/test_noyau.py`, `moteur/tests/` (tous), `Cargo.toml`
-( dev-dependencies : `tempfile`).
+**Arbitrage post-revue (agent principal)** : le garde-fou ne compare que les chemins
+**nouveaux** (résidus de test, critère du plan) au lieu de l'instantané complet
+(chemins/tailles/mtime) — élimine les faux positifs si l'application est utilisée
+pendant le pipeline. Validé sur 4 cas : sain, mtime modifié (ignoré), nouveau fichier
+(détecté), migration sauvage `copie-securisee` (détectée). Message invitant à relancer
+sans utiliser Mimicopy le cas échéant.
+
+**Limites documentées** : `ETAT` (XDG_RUNTIME_DIR) non surveillé ; `XDG_*` personnalisés
+non couverts ; `find` GNU (projet Linux/Nautilus) ; fenêtre mineure avant le `trap` dans
+`integration.sh` (préexistant pour TMP2/TMP3).
+
+**Effet de bord assumé** : un processus qui importe `cs_noyau` sans être l'app ou l'icône
+ne déclenche plus la reprise 2.0 ; cas « extension Nautilus seule après MAJ sans
+réinstallation » auto-cicatrisant au premier lancement de l'app.
 
 ### 3.2 — Couvrir les scénarios métier manquants en tests d'intégration
 
@@ -354,7 +372,7 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 - [x] Lot 2.5 terminé, vérifié, revu à froid et commité (stricteté --attendu validée, retouches M1/M2/M3 incluses).
 - [x] Lot 2.6 terminé, vérifié, revu à froid et commité (refus étendu au défaut et aux
       formes combinées).
-- [ ] Lot 3.1 terminé, vérifié, revu à froid et commité.
+- [x] Lot 3.1 terminé, vérifié, revu à froid et commité (garde-fou recentré sur les résidus).
 - [ ] Lot 3.2 terminé, vérifié, revu à froid et commité.
 - [x] Lot 3.3 terminé, vérifié, revu à froid et commité (2 commits : fmt puis check.sh).
 - [ ] Lot 3.4 terminé, vérifié, revu à froid et commité.

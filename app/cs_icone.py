@@ -118,6 +118,9 @@ class Icone:
 
 
 def main():
+    # Lot 3.1 : reprise des réglages 2.0 au démarrage, plus à l'import de
+    # cs_noyau (effet de bord sur le vrai HOME, signalé par les revues).
+    N.migrer()
     Icone()
     Gtk.main()
 

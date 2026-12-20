@@ -10,9 +10,24 @@ if [ ! -f "$MOTEUR" ]; then
     cargo build --release --manifest-path moteur/Cargo.toml
 fi
 
+# Lot 3.1 — isolation du HOME : le moteur écrit par défaut son historique dans
+# $XDG_DATA_HOME/mimicopy/historique (repli : $HOME/.local/share/mimicopy/
+# historique). Sans isolation, chaque exécution de ce script polluait le vrai
+# HOME de l'utilisateur. On bascule HOME et XDG_* vers un bac à sable jetable
+# pour toutes les invocations du moteur ci-dessous. La compilation éventuelle
+# ci-dessus est volontairement faite AVANT le basculement (cargo a besoin de
+# son registry dans le vrai HOME).
+BAC=$(mktemp -d /tmp/mimicopy-integration.XXXXXX)
+export HOME="$BAC/home"
+export XDG_DATA_HOME="$BAC/data"
+export XDG_CONFIG_HOME="$BAC/config"
+export XDG_RUNTIME_DIR="$BAC/runtime"
+mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
 echo "== Test 1 : copie simple =="
 TMP=$(mktemp -d)
-trap "rm -rf $TMP" EXIT
+trap 'rm -rf "$TMP" "$BAC"' EXIT
 
 echo "hello world" > "$TMP/source.txt"
 mkdir -p "$TMP/dest"
