@@ -24,6 +24,9 @@
 //!   --historique DOSSIER    où enregistrer l'historique
 //!   --id ID                 identifiant de l'opération
 //!   --liste FICHIER         paires « source<TAB>destination » à copier
+//!                           (« --conflit demander », y compris en forme
+//!                           combinée « demander:X » ou par défaut,
+//!                           y est refusé : code 64)
 //!   --attente-reseau S      attente maximale d'une reconnexion (défaut : 600)
 //!
 //! Sortie : un événement JSON par ligne. Entrée : commandes « pause »,
@@ -130,6 +133,9 @@ fn main() {
     }
     if mode == Mode::Deplacer && cfg.miroir {
         sortir("--miroir est incompatible avec deplacer");
+    }
+    if cfg.liste.is_some() && cfg.conflit.split(':').next() == Some("demander") {
+        sortir("--conflit demander n'est pas supporté avec --liste ; utilisez ignorer, intelligent, recent, ecraser ou renommer");
     }
     if cfg.sources.is_empty() && cfg.liste.is_none() && cfg.attendu.is_none() {
         sortir("aucune source");

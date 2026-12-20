@@ -170,23 +170,28 @@ TAB (avertissement dans les `remarques`).
 
 ### 2.6 — Trancher le comportement de `--liste --conflit demander`
 
-**Effort : S.**
+**Effort : S. Statut : terminé (revue à froid, OK).**
 
-**Problème actuel :** documenté dans les limites du lot 1 — `--liste --conflit demander`
-est silencieusement converti en `ignorer` car la question ne porte que sur les éléments
-top-level, pas sur les entrées de la liste.
-
-**Décision validée : option A — refus explicite** (code 64). Les options B (question par
-conflit) et C (simple documentation) sont écartées.
+**Décision validée : refus explicite** (code 64), y compris quand « demander » vient de la
+valeur par défaut, et y compris la forme combinée `demander:renommer` (trou trouvé par
+l'agent principal en validation, corrigé : le refus porte sur la partie avant `:`).
 
 **Critères d'acceptation :**
 
-- [ ] `--liste FICHIER --conflit demander` retourne une erreur explicite : code 64, message
-      « `--conflit demander` n'est pas supporté avec `--liste` ; utilisez `ignorer`,
-      `intelligent`, `recent`, `ecraser` ou `renomber` ».
-- [ ] Test Rust : vérifie que cette combinaison est refusée avant toute écriture.
+- [x] `--liste` avec conflit « demander » (explicite, défaut, ou forme combinée) → code 64,
+      message listant les valeurs acceptées, aucune écriture (refus dans `main.rs`, avant
+      `operation::executer`).
+- [x] `--liste` avec un conflit valide (y compris formes combinées valides comme
+      `intelligent:renommer`) : comportement inchangé.
+- [x] Tests Rust : `moteur/tests/liste_conflit.rs` (5 tests, rouge/vert prouvé).
+- [x] Doc d'usage (`//!` de `main.rs`) mise à jour. Seul appelant Python de `--liste`
+      (`tache_recopier_echecs`, conflit `ecraser`) non affecté.
 
-**Fichiers :** `moteur/src/main.rs` (validation des args), `moteur/tests/` (nouveau ou existant).
+**Reste à arbitrer (signalé par la revue, hors lot)** : les valeurs de `--conflit`
+*invalides* (« Demander », « demander » avec espace, « », « :renommer ») restent converties
+silencieusement en `ignorer` dans `executer()` — piste : refuser toute valeur invalide
+dans `main()`, tous modes ; `verifier --liste F` est désormais refusé alors que `--liste`
+y est ignoré (invocation sans sens, mineur).
 
 ---
 
@@ -328,7 +333,8 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 - [x] Lot 2.3 terminé, vérifié, revu à froid et commité.
 - [x] Lot 2.4 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.5 terminé, vérifié, revu à froid et commité.
-- [ ] Lot 2.6 terminé, vérifié, revu à froid et commité.
+- [x] Lot 2.6 terminé, vérifié, revu à froid et commité (refus étendu au défaut et aux
+      formes combinées).
 - [ ] Lot 3.1 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 3.2 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 3.3 terminé, vérifié, revu à froid et commité.
