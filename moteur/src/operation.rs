@@ -1222,11 +1222,12 @@ impl Ctx {
         dst: &Path,
         taille: u64,
         tx: &std::sync::mpsc::Sender<usize>,
-        deja_reserve: bool,
+        mut deja_reserve: bool,
     ) {
         let e = self.etat;
         let meta_source = fs::metadata(src).ok();
         let mut dst = dst.to_path_buf();
+        let mut msg = String::new();
         let intelligent = self.cfg.conflit == "intelligent";
         let mut analyse = intelligent
             && fs::metadata(temporaire(&dst))
@@ -1255,6 +1256,35 @@ impl Ctx {
                         e.sautes.fetch_add(1, Relaxed);
                         return;
                     }
+                }
+                "renommer" => {
+                    // Politique documentée : garder les deux, la copie devient
+                    // « nom (2) ». Fix séparé (contre-revue) : pour --liste,
+                    // les entrées arrivent directement ici sans passe amont de
+                    // renommage — le bras `_` avalait « renommer » comme
+                    // « ignorer » (saut silencieux). Cohérent avec analyser()
+                    // (conflit_different = renommer) : nom_libre_partage
+                    // calcule le nom à frais et réserve le nom ET son
+                    // temporaire dans self.destinations.
+                    let nom = dst
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    dst = nom_libre_partage(
+                        dst.parent().unwrap_or(Path::new("/")),
+                        &nom,
+                        false,
+                        true,
+                        &self.destinations,
+                    );
+                    // nom_libre_partage a déjà réservé le nouveau nom : ne pas
+                    // réserver une seconde fois dans le bloc ci-dessous.
+                    deja_reserve = true;
+                    msg = format!(
+                        "destination déjà présente : copie renommée en {}",
+                        dst.display()
+                    );
                 }
                 _ => {
                     e.sautes.fetch_add(1, Relaxed);
@@ -1310,7 +1340,7 @@ impl Ctx {
             h_dst: None,
             etat: "prevu",
             analyse,
-            message: String::new(),
+            message: msg,
         });
         e.total.fetch_add(taille, Relaxed);
         e.fichiers_total.fetch_add(1, Relaxed);
