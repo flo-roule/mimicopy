@@ -451,5 +451,97 @@ class TestFileRobustesse(unittest.TestCase):
         self.assertTrue(changements, "sur_changement doit être notifié")
 
 
+class TestFormatsLignes(unittest.TestCase):
+    """Lot 2.5 — tache_recopier_echecs et tache_reverifier écrivent du JSON Lines.
+
+    DONNEES est redirigé vers un répertoire temporaire : rien n'est écrit sur
+    le vrai système. Les fichiers produits sont relus ligne par ligne avec
+    json.loads, comme le fait le moteur Rust (--liste / --attendu).
+    """
+
+    def setUp(self):
+        from unittest import mock
+
+        import cs_noyau
+
+        self.N = cs_noyau
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(cs_noyau, "DONNEES", self._tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ecrire_fichier(self, nom, contenu=b"x\n"):
+        chemin = os.path.join(self._tmp.name, nom)
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        with open(chemin, "wb") as f:
+            f.write(contenu)
+        return chemin
+
+    def lire_jsonl(self, chemin):
+        with open(chemin, encoding="utf-8") as f:
+            brut = f.read()
+        return brut, [json.loads(l) for l in brut.splitlines() if l.strip()]
+
+    def test_recopier_echecs_ecrit_du_json_lines(self):
+        """Une ligne = un objet {"src": ..., "dst": ...}, échappements JSON.
+
+        Le chemin contient tabulation, saut de ligne, guillemet et accents :
+        ils doivent être échappés (\\t, \\n, \\") et les accents rester en
+        clair (ensure_ascii=False).
+        """
+        src = self.ecrire_fichier('src/étrange\t"fichier"\n.txt')
+        dst = os.path.join(self._tmp.name, "dest", "copie\tde\nfichier.txt")
+        hist = {
+            "type": "copie",
+            "dest": os.path.join(self._tmp.name, "dest"),
+            "fichiers": [
+                {"etat": "echec_copie", "src": src, "dst": dst},
+                {"etat": "verifie", "src": src, "dst": dst},  # ignoré
+            ],
+        }
+
+        tache = self.N.tache_recopier_echecs(hist)
+
+        self.assertIsNotNone(tache)
+        self.assertEqual(tache.mode, "copier")
+        self.assertEqual(tache.options["conflit"], "ecraser")
+        brut, lignes = self.lire_jsonl(tache.liste)
+        self.assertEqual(lignes, [{"src": src, "dst": dst}])
+        self.assertIn("étrange", brut, "les accents doivent rester en clair")
+        self.assertIn("\\t", brut, "la tabulation doit être échappée")
+        self.assertIn("\\n", brut, "le saut de ligne doit être échappé")
+        self.assertNotIn("\t", brut, "aucune tabulation brute dans le fichier")
+
+    def test_reverifier_ecrit_du_json_lines(self):
+        """Une ligne = un objet {"algo": ..., "hash": ..., "chemin": ...}."""
+        dst = self.ecrire_fichier("dest/copie	de	fichier.txt")
+        hist = {
+            "type": "copie",
+            "dest": os.path.join(self._tmp.name, "dest"),
+            "algo": "b2",
+            "fichiers": [
+                {"etat": "verifie", "h_src": "abc123", "dst": dst},
+                {"etat": "echec_copie", "h_src": "def456", "dst": dst},  # ignoré
+                {"etat": "corrige", "h_src": None, "dst": dst},  # ignoré (pas de h_src)
+            ],
+        }
+
+        tache = self.N.tache_reverifier(hist)
+
+        self.assertIsNotNone(tache)
+        self.assertEqual(tache.mode, "verifier")
+        brut, lignes = self.lire_jsonl(tache.attendu)
+        self.assertEqual(lignes, [{"algo": "b2", "hash": "abc123", "chemin": dst}])
+        self.assertNotIn("\t", brut, "aucune tabulation brute dans le fichier")
+
+    def test_sans_echec_ni_copie_rien_n_est_ecrit(self):
+        """Cas limite : aucune paire applicable -> None, aucun fichier créé."""
+        hist = {"type": "copie", "dest": self._tmp.name, "algo": "b2", "fichiers": []}
+        self.assertIsNone(self.N.tache_recopier_echecs(hist))
+        self.assertIsNone(self.N.tache_reverifier(hist))
+        self.assertEqual(os.listdir(self._tmp.name), [])
+
+
 if __name__ == "__main__":
     unittest.main()

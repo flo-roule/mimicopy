@@ -143,30 +143,40 @@ ou verrou dans `ecrire_etat`, lot dédié. Rappel : `_migrer()` à l'import de `
 
 ### 2.5 — Formats non ambigus pour `--liste` et `--attendu`
 
-**Effort : M.**
+**Effort : M. Statut : terminé (revue à froid approfondie, OK + retouches M1/M2/M3).**
 
-**Problème actuel :** `--liste` attend `source<TAB>destination` par ligne ;
-`--attendu` attend `algo<TAB>hash<TAB>chemin`. Un chemin contenant un tab ou un newline
-cassait le parsing silencieusement.
-
-**Décision validée : option A — JSON Lines**, avec rétrocompatibilité de l'ancien format
-TAB (avertissement dans les `remarques`).
+**Décision validée : JSON Lines**, avec rétrocompatibilité de l'ancien format TAB
+(avertissement dans les `remarques`).
 
 **Critères d'acceptation :**
 
-- [ ] `--liste` accepte un fichier JSON Lines : `{"src": "...", "dst": "..."}` par ligne.
-- [ ] `--attendu` accepte un fichier JSON Lines : `{"algo": "b2", "hash": "...", "chemin": "..."}` par ligne.
-- [ ] L'ancien format TAB est encore accepté (rétrocompatibilité) avec un avertissement
-      dans les `remarques`.
-- [ ] Un chemin contenant un tab ou un newline est correctly parsé en JSON Lines.
-- [ ] Test Rust : `formats_lignes.rs` — écrit une liste JSON Lines avec un chemin contenant
-      `	` et `
-`, vérifie que la copie fonctionne.
-- [ ] `cs_noyau.py` : `tache_recopier_echecs` et `tache_reverifier` écrivent désormais du
-      JSON Lines au lieu de TAB.
+- [x] `--liste` accepte un fichier JSON Lines : `{"src": "...", "dst": "..."}` par ligne.
+- [x] `--attendu` accepte un fichier JSON Lines : `{"algo": "b2", "hash": "...", "chemin": "..."}` par ligne.
+- [x] L'ancien format TAB est encore accepté (rétrocompatibilité) avec un avertissement
+      dans les `remarques` (propagé à l'événement `fin` et à l'historique).
+- [x] Un chemin contenant un tab ou un newline est correctement parsé en JSON Lines
+      (parser `objet_plat` dans `json.rs` : échappements standards + `\uXXXX` avec paires
+      de substitution, zéro panic, refus strict des structures inattendues).
+- [x] Test Rust : `moteur/tests/formats_lignes.rs` (12 tests, 9/9 rouges sur l'ancien
+      code) + `TestFormatsLignes` Python (3 tests) ; round-trip réel Python→moteur vérifié
+      (espaces, accents, tab, newline, guillemets, emoji).
+- [x] `cs_noyau.py` : `tache_recopier_echecs` et `tache_reverifier` écrivent désormais du
+      JSON Lines (`json.dumps`, `ensure_ascii=False`).
 
-**Fichiers :** `moteur/src/operation.rs` (fonctions `lire_liste`, `verifier`), `app/cs_noyau.py`
-(fonctions `tache_recopier_echecs`, `tache_reverifier`), `moteur/tests/formats_lignes.rs` (nouveau).
+**Détection du format** (durcie après revue) : première ligne non vide ; `{` suivi
+(après espaces) d'un guillemet ou de `}` ⇒ JSON Lines ; `[` ⇒ refus explicite
+« objet JSON attendu, pas un tableau » ; sinon TAB. BOM U+FEFF retiré en tête. Mélange
+des formats refusé dans les deux sens, sans repli silencieux. Limite assumée documentée :
+un chemin TAB commençant par `{"` en première ligne est détecté JSON → erreur explicite
+localisée (fail-closed, jamais de corruption silencieuse).
+
+**Contrat validé par l'utilisateur** : `--attendu` est **strict** — ligne invalide, algo
+inconnu, champ vide ou fichier illisible ⇒ erreur fatale (code 3), avant : ignoré
+silencieusement (faux « ok » possible). Les validations de `lire_liste` sont partagées
+entre les deux formats, messages TAB conservés à l'identique.
+
+**Limites volontaires du parser** : objets plats uniquement (valeurs chaînes) ; clés
+dupliquées refusées ; chemins dupliqués dans `--attendu` : dernier gagne (inchangé).
 
 ### 2.6 — Trancher le comportement de `--liste --conflit demander`
 
@@ -332,7 +342,7 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
       dossier illisible, exclusions dans verifier).
 - [x] Lot 2.3 terminé, vérifié, revu à froid et commité.
 - [x] Lot 2.4 terminé, vérifié, revu à froid et commité.
-- [ ] Lot 2.5 terminé, vérifié, revu à froid et commité.
+- [x] Lot 2.5 terminé, vérifié, revu à froid et commité (stricteté --attendu validée, retouches M1/M2/M3 incluses).
 - [x] Lot 2.6 terminé, vérifié, revu à froid et commité (refus étendu au défaut et aux
       formes combinées).
 - [ ] Lot 3.1 terminé, vérifié, revu à froid et commité.

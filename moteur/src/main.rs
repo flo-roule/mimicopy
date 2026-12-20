@@ -23,10 +23,31 @@
 //!   --fichier-empreintes    écrit empreintes-ID.ALGO dans la destination
 //!   --historique DOSSIER    où enregistrer l'historique
 //!   --id ID                 identifiant de l'opération
-//!   --liste FICHIER         paires « source<TAB>destination » à copier
+//!   --liste FICHIER         paires à copier, une par ligne. Deux formats,
+//!                           détectés d'après la première ligne non vide :
+//!                           « { » suivi (après les espaces) d'un guillemet
+//!                           ou de « } » => JSON Lines
+//!                           (« {"src": "...", "dst": "..."} » par ligne) ;
+//!                           « [ » => refusé (tableau JSON, message exact) ;
+//!                           sinon ancien format « source<TAB>destination »
+//!                           (encore accepté, avec un avertissement dans les
+//!                           remarques). Un BOM UTF-8 en tête est ignoré. Mélanger les deux formats dans un
+//!                           même fichier est refusé ; une ligne invalide
+//!                           est une erreur explicite. En JSON Lines, les
+//!                           chemins peuvent contenir tabulations, sauts de
+//!                           ligne, guillemets, antislashs et unicode
+//!                           (échappements JSON standards).
 //!                           (« --conflit demander », y compris en forme
 //!                           combinée « demander:X » ou par défaut,
 //!                           y est refusé : code 64)
+//!   --attendu FICHIER       pour « verifier » : empreintes attendues, une
+//!                           par ligne, mêmes formats et détection que
+//!                           --liste : JSON Lines
+//!                           (« {"algo": "b2", "hash": "...", "chemin": "..."} »)
+//!                           ou ancien format « algo<TAB>hash<TAB>chemin »
+//!                           (avertissement dans les remarques). Une ligne
+//!                           invalide, un algorithme inconnu ou une
+//!                           empreinte vide sont des erreurs explicites.
 //!   --attente-reseau S      attente maximale d'une reconnexion (défaut : 600)
 //!
 //! Sortie : un événement JSON par ligne. Entrée : commandes « pause »,

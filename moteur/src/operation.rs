@@ -189,43 +189,192 @@ struct EntreeListe {
     taille: u64,
 }
 
-fn lire_liste(chemin: &Path) -> Result<Vec<EntreeListe>, String> {
+// ------------------------------------------------- fichiers de lignes --
+//
+// --liste et --attendu acceptent deux formats, détectés d'après la première
+// ligne non vide du fichier (voir detecter_format) : JSON Lines (une ligne =
+// un objet JSON plat à valeurs chaînes) ou ancien format TAB. Un mélange des
+// deux formats dans un même fichier est refusé : chaque ligne est parsée
+// selon le format détecté et toute ligne non conforme est une erreur
+// explicite, jamais silencieuse ; il n'y a pas de repli TAB sur un parsing
+// JSON échoué.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormatLignes {
+    Json,
+    Tab,
+    /// Première ligne non vide en « [ » : un tableau JSON n'est pas une
+    /// ligne valide ici ; le fichier est refusé avec un message exact.
+    Tableau,
+}
+
+/// Détecte le format d'un fichier de lignes d'après sa première ligne non
+/// vide (espaces initiaux ignorés) ; renvoie aussi son numéro (base 1).
+/// None si le fichier est vide.
+///
+/// Critère strict : une ligne JSON Lines d'objet commence par « { » suivi,
+/// après les espaces, d'un guillemet (clé) ou de « } » (objet vide) ; une
+/// ligne commençant par « [ » est un tableau JSON, refusé avec un message
+/// exact ; tout le reste est de l'ancien format TAB. Une ligne TAB dont le
+/// chemin commence par « { » suivi d'autre chose (ex. « {dir}/f.txt »)
+/// reste ainsi traitée en TAB. Limite assumée et documentée : une ligne TAB
+/// dont le chemin commence par « {" » est détectée JSON, puis refusée avec
+/// une erreur explicite localisée (jamais de repli silencieux).
+fn detecter_format(contenu: &str) -> Option<(FormatLignes, usize)> {
+    for (index, ligne) in contenu.lines().enumerate() {
+        let l = ligne.trim_start();
+        if l.is_empty() {
+            continue;
+        }
+        let format = match l.strip_prefix('{') {
+            Some(reste) => {
+                let reste = reste.trim_start();
+                if reste.is_empty() || reste.starts_with('"') || reste.starts_with('}') {
+                    FormatLignes::Json
+                } else {
+                    FormatLignes::Tab
+                }
+            }
+            None if l.starts_with('[') => FormatLignes::Tableau,
+            None => FormatLignes::Tab,
+        };
+        return Some((format, index + 1));
+    }
+    // Fichier non vide sans aucune ligne non vide : comportement historique
+    // TAB (--liste y refuse la ligne vide, --attendu l'ignore).
+    contenu.lines().next().map(|_| (FormatLignes::Tab, 1))
+}
+
+/// Extrait les champs d'une ligne JSON Lines selon les clés attendues.
+/// Refuse les clés manquantes ou inattendues et les valeurs vides.
+fn champs_json(ligne: &str, numero: usize, chemin: &Path, cles: &[&str]) -> Result<Vec<String>, String> {
+    let paires = json::objet_plat(ligne)
+        .map_err(|e| format!("Ligne {} invalide dans {} : {}", numero, chemin.display(), e))?;
+    let mut champs = Vec::with_capacity(cles.len());
+    for cle in cles {
+        match paires.iter().find(|(k, _)| k == cle) {
+            Some((_, v)) if v.is_empty() => {
+                return Err(format!(
+                    "Ligne {} invalide dans {} : valeur vide pour la clé « {} »",
+                    numero,
+                    chemin.display(),
+                    cle
+                ))
+            }
+            Some((_, v)) => champs.push(v.clone()),
+            None => {
+                return Err(format!(
+                    "Ligne {} invalide dans {} : clé « {} » manquante (clés attendues : {})",
+                    numero,
+                    chemin.display(),
+                    cle,
+                    cles.join(", ")
+                ))
+            }
+        }
+    }
+    if paires.len() != cles.len() {
+        let inattendues: Vec<&str> = paires
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .filter(|k| !cles.contains(k))
+            .collect();
+        return Err(format!(
+            "Ligne {} invalide dans {} : clé(s) inattendue(s) : {}",
+            numero,
+            chemin.display(),
+            inattendues.join(", ")
+        ));
+    }
+    Ok(champs)
+}
+
+/// Avertissement journalisé dans les remarques quand l'ancien format TAB
+/// est détecté (rétrocompatibilité).
+fn avertissement_tab(chemin: &Path, option: &str) -> String {
+    format!(
+        "Format TAB détecté dans {} ({}) : ce format ancien est ambigu pour les chemins contenant tabulations ou sauts de ligne ; préférez JSON Lines (une ligne = un objet JSON).",
+        chemin.display(),
+        option
+    )
+}
+
+/// Lit --liste : paires source -> destination, en JSON Lines ou en ancien
+/// format TAB. Renvoie les entrées validées et, si le format TAB a été
+/// détecté, l'avertissement à journaliser dans les remarques.
+///
+/// Le parsing (JSON Lines ou TAB) produit d'abord des champs ; les
+/// validations (source lisible et fichier, source != destination, doublons)
+/// sont ensuite appliquées une seule fois, identiques pour les deux formats.
+fn lire_liste(chemin: &Path) -> Result<(Vec<EntreeListe>, Option<String>), String> {
     let contenu = fs::read_to_string(chemin)
         .map_err(|e| format!("Liste illisible {} : {}", chemin.display(), message_io(&e)))?;
+    // Un BOM UTF-8 en tête de fichier n'en fait pas partie.
+    let contenu = contenu.strip_prefix('\u{feff}').unwrap_or(&contenu);
     let mut entrees = Vec::new();
     let mut sources = HashSet::new();
     let mut destinations = HashSet::new();
-    for (index, ligne) in contenu.lines().enumerate() {
-        let numero = index + 1;
-        let champs: Vec<&str> = ligne.split('\t').collect();
-        if champs.len() != 2 || champs.iter().any(|c| c.is_empty()) {
-            return Err(format!("Ligne {} invalide dans {} : une paire source<TAB>destination est attendue", numero, chemin.display()));
+    let mut tab = false;
+    if let Some((format, premiere)) = detecter_format(contenu) {
+        if format == FormatLignes::Tableau {
+            return Err(format!(
+                "Ligne {} invalide dans {} : un objet JSON est attendu par ligne, pas un tableau JSON",
+                premiere,
+                chemin.display()
+            ));
         }
-        let src = std::path::absolute(champs[0]).unwrap_or_else(|_| PathBuf::from(champs[0]));
-        let dst = std::path::absolute(champs[1]).unwrap_or_else(|_| PathBuf::from(champs[1]));
-        let meta = fs::metadata(&src)
-            .map_err(|e| format!("Ligne {} : source illisible {} : {}", numero, src.display(), message_io(&e)))?;
-        if !meta.is_file() {
-            return Err(format!("Ligne {} : la source {} n'est pas un fichier", numero, src.display()));
-        }
-        if let Ok(md) = fs::metadata(&dst) {
-            if meta.dev() == md.dev() && meta.ino() == md.ino() {
-                return Err(format!("Ligne {} : source et destination identiques : {}", numero, src.display()));
+        for (index, ligne) in contenu.lines().enumerate() {
+            let numero = index + 1;
+            let champs: Vec<String> = match format {
+                FormatLignes::Json => {
+                    if ligne.trim().is_empty() {
+                        continue; // ligne vide ignorée en JSON Lines
+                    }
+                    champs_json(ligne, numero, chemin, &["src", "dst"])?
+                }
+                FormatLignes::Tab => {
+                    tab = true;
+                    let champs: Vec<&str> = ligne.split('\t').collect();
+                    if champs.len() != 2 || champs.iter().any(|c| c.is_empty()) {
+                        return Err(format!("Ligne {} invalide dans {} : une paire source<TAB>destination est attendue", numero, chemin.display()));
+                    }
+                    champs.iter().map(|c| c.to_string()).collect()
+                }
+                // Déjà refusé avant la boucle ; garde-fou sans panic.
+                FormatLignes::Tableau => {
+                    return Err(format!(
+                        "Ligne {} invalide dans {} : un objet JSON est attendu par ligne, pas un tableau JSON",
+                        numero,
+                        chemin.display()
+                    ))
+                }
+            };
+            let src = std::path::absolute(&champs[0]).unwrap_or_else(|_| PathBuf::from(&champs[0]));
+            let dst = std::path::absolute(&champs[1]).unwrap_or_else(|_| PathBuf::from(&champs[1]));
+            let meta = fs::metadata(&src)
+                .map_err(|e| format!("Ligne {} : source illisible {} : {}", numero, src.display(), message_io(&e)))?;
+            if !meta.is_file() {
+                return Err(format!("Ligne {} : la source {} n'est pas un fichier", numero, src.display()));
             }
-            if md.is_dir() {
-                return Err(format!("Ligne {} : la destination {} est un dossier", numero, dst.display()));
+            if let Ok(md) = fs::metadata(&dst) {
+                if meta.dev() == md.dev() && meta.ino() == md.ino() {
+                    return Err(format!("Ligne {} : source et destination identiques : {}", numero, src.display()));
+                }
+                if md.is_dir() {
+                    return Err(format!("Ligne {} : la destination {} est un dossier", numero, dst.display()));
+                }
             }
+            let cle_source = cle_chemin(&src);
+            let cle_destination = cle_chemin(&dst);
+            let cle_temporaire = cle_chemin(&temporaire(&dst));
+            if destinations.contains(&cle_destination) || destinations.contains(&cle_temporaire) {
+                return Err(format!("Ligne {} : destination ou temporaire dupliqué : {}", numero, dst.display()));
+            }
+            destinations.insert(cle_destination);
+            destinations.insert(cle_temporaire);
+            sources.insert(cle_source);
+            entrees.push(EntreeListe { src, dst, taille: meta.len() });
         }
-        let cle_source = cle_chemin(&src);
-        let cle_destination = cle_chemin(&dst);
-        let cle_temporaire = cle_chemin(&temporaire(&dst));
-        if destinations.contains(&cle_destination) || destinations.contains(&cle_temporaire) {
-            return Err(format!("Ligne {} : destination ou temporaire dupliqué : {}", numero, dst.display()));
-        }
-        destinations.insert(cle_destination);
-        destinations.insert(cle_temporaire);
-        sources.insert(cle_source);
-        entrees.push(EntreeListe { src, dst, taille: meta.len() });
     }
     if let Some(chemin) = sources.intersection(&destinations).next() {
         return Err(format!(
@@ -233,7 +382,85 @@ fn lire_liste(chemin: &Path) -> Result<Vec<EntreeListe>, String> {
             chemin.display()
         ));
     }
-    Ok(entrees)
+    let avertissement = tab.then(|| avertissement_tab(chemin, "--liste"));
+    Ok((entrees, avertissement))
+}
+
+/// Empreintes attendues lues dans --attendu : chemin -> (algo, empreinte).
+type Attendus = HashMap<PathBuf, (Algo, String)>;
+
+/// Lit --attendu : empreintes attendues (algo, hash, chemin), en JSON Lines
+/// ou en ancien format TAB. Une ligne invalide, un algorithme inconnu ou une
+/// empreinte vide sont des erreurs explicites (l'ancien format TAB les
+/// ignorait silencieusement). Renvoie la table des empreintes et, si le
+/// format TAB a été détecté, l'avertissement à journaliser.
+fn lire_attendu(chemin: &Path) -> Result<(Attendus, Option<String>), String> {
+    let contenu = fs::read_to_string(chemin)
+        .map_err(|e| format!("Attendu illisible {} : {}", chemin.display(), message_io(&e)))?;
+    // Un BOM UTF-8 en tête de fichier n'en fait pas partie.
+    let contenu = contenu.strip_prefix('\u{feff}').unwrap_or(&contenu);
+    let mut attendus: Attendus = HashMap::new();
+    let mut tab = false;
+    if let Some((format, premiere)) = detecter_format(contenu) {
+        if format == FormatLignes::Tableau {
+            return Err(format!(
+                "Ligne {} invalide dans {} : un objet JSON est attendu par ligne, pas un tableau JSON",
+                premiere,
+                chemin.display()
+            ));
+        }
+        for (index, ligne) in contenu.lines().enumerate() {
+            let numero = index + 1;
+            let champs: Vec<String> = match format {
+                FormatLignes::Json => {
+                    if ligne.trim().is_empty() {
+                        continue; // ligne vide ignorée en JSON Lines
+                    }
+                    champs_json(ligne, numero, chemin, &["algo", "hash", "chemin"])?
+                }
+                FormatLignes::Tab => {
+                    // Comme avant : une ligne vide ou blanche est ignorée.
+                    if ligne.trim().is_empty() {
+                        continue;
+                    }
+                    tab = true;
+                    // Comme avant : le chemin (3e champ) garde la fin de
+                    // ligne, tabulations comprises (splitn et non split).
+                    let champs: Vec<&str> = ligne.splitn(3, '\t').collect();
+                    if champs.len() != 3 {
+                        return Err(format!("Ligne {} invalide dans {} : un triplet algo<TAB>empreinte<TAB>chemin est attendu", numero, chemin.display()));
+                    }
+                    champs.iter().map(|c| c.to_string()).collect()
+                }
+                // Déjà refusé avant la boucle ; garde-fou sans panic.
+                FormatLignes::Tableau => {
+                    return Err(format!(
+                        "Ligne {} invalide dans {} : un objet JSON est attendu par ligne, pas un tableau JSON",
+                        numero,
+                        chemin.display()
+                    ))
+                }
+            };
+            // Validation commune aux deux formats.
+            let algo = Algo::depuis(&champs[0]).ok_or_else(|| {
+                format!(
+                    "Ligne {} invalide dans {} : algorithme inconnu « {} » (b2 ou sha256 attendus)",
+                    numero,
+                    chemin.display(),
+                    champs[0]
+                )
+            })?;
+            if champs[1].is_empty() {
+                return Err(format!("Ligne {} invalide dans {} : empreinte vide", numero, chemin.display()));
+            }
+            if champs[2].is_empty() {
+                return Err(format!("Ligne {} invalide dans {} : chemin vide", numero, chemin.display()));
+            }
+            attendus.insert(PathBuf::from(&champs[2]), (algo, champs[1].clone()));
+        }
+    }
+    let avertissement = tab.then(|| avertissement_tab(chemin, "--attendu"));
+    Ok((attendus, avertissement))
 }
 
 impl Ctx {
@@ -1158,9 +1385,15 @@ pub fn executer(cfg: Config) -> i32 {
     };
     let mut cfg = cfg;
     cfg.dest = dest.clone();
+    // L'avertissement « format TAB détecté » est journalisé dans les
+    // remarques, une fois l'état créé (lire_liste arrive avant lui).
+    let mut avertissement_liste: Option<String> = None;
     let entrees_liste = match &cfg.liste {
         Some(chemin) => match lire_liste(chemin) {
-            Ok(entrees) => Some(entrees),
+            Ok((entrees, avertissement)) => {
+                avertissement_liste = avertissement;
+                Some(entrees)
+            }
             Err(message) => return erreur_fatale(&message),
         },
         None => None,
@@ -1173,6 +1406,9 @@ pub fn executer(cfg: Config) -> i32 {
     let strict = cfg.strict || st_dest.amovible || st_dest.genre == Genre::Partage;
     let etat = Etat::new(fils);
     etat.changer_limite(cfg.limite);
+    if let Some(avertissement) = avertissement_liste {
+        etat.remarque(avertissement);
+    }
     let st_dest_genre = st_dest.genre;
     #[cfg(debug_assertions)]
     let direct_test = std::env::var("CS_TEST_DIRECT").is_ok();
@@ -1691,21 +1927,24 @@ fn collecter_miroir(ctx: &Ctx, src: &Path, dst: &Path, out: &mut Vec<PathBuf>) -
 
 fn verifier(cfg: Config) -> i32 {
     // Algorithme et empreinte attendus : fichier fourni, sinon attribut.
-    let mut attendus: HashMap<PathBuf, (Algo, String)> = HashMap::new();
+    // Une ligne invalide du fichier --attendu est une erreur fatale
+    // (auparavant ignorée silencieusement), comme pour --liste.
+    let mut attendus: Attendus = HashMap::new();
+    let mut avertissement_attendu: Option<String> = None;
     if let Some(a) = &cfg.attendu {
-        if let Ok(c) = fs::read_to_string(a) {
-            for l in c.lines() {
-                let mut p = l.splitn(3, '\t');
-                if let (Some(al), Some(h), Some(ch)) = (p.next(), p.next(), p.next()) {
-                    if let Some(al) = Algo::depuis(al) {
-                        attendus.insert(PathBuf::from(ch), (al, h.to_string()));
-                    }
-                }
+        match lire_attendu(a) {
+            Ok((lus, avertissement)) => {
+                attendus = lus;
+                avertissement_attendu = avertissement;
             }
+            Err(message) => return erreur_fatale(&message),
         }
     }
     let attendus_cles: Vec<PathBuf> = attendus.keys().cloned().collect();
     let etat = Etat::new(cfg.fils.max(1));
+    if let Some(avertissement) = avertissement_attendu {
+        etat.remarque(avertissement);
+    }
     let premier = cfg.sources.first().cloned().or_else(|| attendus_cles.first().cloned()).unwrap_or_else(|| PathBuf::from("/"));
     let st = systeme::stockage(&premier);
     let reseau = st.genre != Genre::Local;

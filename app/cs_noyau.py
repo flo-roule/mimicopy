@@ -588,7 +588,9 @@ def tache_recopier_echecs(hist):
     liste = os.path.join(DONNEES, f"liste-{int(time.time() * 1000)}.txt")
     with open(liste, "w", encoding="utf-8") as f:
         for s, d in paires:
-            f.write(f"{s}\t{d}\n")
+            # JSON Lines (lot 2.5) : non ambigu même si un chemin contient
+            # une tabulation ou un saut de ligne.
+            f.write(json.dumps({"src": s, "dst": d}, ensure_ascii=False) + "\n")
     mode = "deplacer" if hist.get("type") == "deplacement" else "copier"
     return Tache(mode, [], hist["dest"], {"conflit": "ecraser"}, liste=liste,
                  titre=f"Nouvelle copie de {len(paires)} fichier(s) en échec")
@@ -614,5 +616,6 @@ def tache_reverifier(hist):
     attendu = os.path.join(DONNEES, f"attendu-{int(time.time() * 1000)}.txt")
     with open(attendu, "w", encoding="utf-8") as f:
         for a, h, d in lignes:
-            f.write(f"{a}\t{h}\t{d}\n")
+            # JSON Lines (lot 2.5), relu par le moteur via --attendu.
+            f.write(json.dumps({"algo": a, "hash": h, "chemin": d}, ensure_ascii=False) + "\n")
     return Tache("verifier", [], attendu=attendu, titre=f"Revérification de {len(lignes)} fichier(s)")
