@@ -1,0 +1,105 @@
+# Plan de robustesse de Mimicopy
+
+Base : `449e380` (`origin/main`). Branche de travail : `vibe/lot1-pertes-donnees`.
+Les lots sont exécutés séquentiellement, avec tests de non-régression et revue à froid.
+Effort relatif : S = localisé, M = plusieurs fonctions, L = logique métier délicate.
+
+## Lot 1 — Stopper les pertes de données
+
+**Statut : terminé.** Effort : L.
+
+Objectif : empêcher toute suppression ou tout remplacement irréversible lorsque les
+entrées sont ambiguës, que la source change ou que la copie n'est pas vérifiée.
+
+Fichiers modifiés : `moteur/src/main.rs`, `moteur/src/operation.rs`,
+`moteur/src/etat.rs`, `app/cs_noyau.py`, `app/cs_app.py`, `README.md`, le présent plan et
+cinq nouveaux fichiers dans `moteur/tests/`. Les tests et scripts existants, ainsi que
+`tools/check.sh`, n'ont pas été modifiés.
+
+Critères d'acceptation :
+
+- [x] `deplacer --miroir` est refusé avant toute écriture ; sources et destination
+      restent intactes et le code de retour est non nul.
+- [x] Une liste contenant `source == destination`, deux fois la même destination ou
+      une ligne ambiguë est refusée avant toute copie. La politique de conflit est
+      appliquée aux entrées valides.
+- [x] Deux sources qui recevraient la même destination avec `renommer` produisent deux
+      fichiers distincts et vérifiés ; aucune destination planifiée n'est partagée.
+- [x] Une source modifiée pendant la copie n'est pas supprimée en mode `deplacer` ;
+      l'opération signale l'échec du nettoyage.
+- [x] Si la copie ou sa vérification échoue, une destination préexistante est conservée
+      ou restaurée. Le cas MTP ne supprime plus l'original avant d'avoir une copie sûre.
+- [x] Le miroir ne supprime rien lorsque le parcours de la source est incomplet ou
+      qu'une erreur autre que « absent » empêche de comparer un chemin.
+- [x] Chaque scénario possède un test qui échouait avant le correctif et passe après.
+- [x] Tests unitaires, tests d'intégration, Clippy et Ruff vérifiés dans un environnement
+      `HOME`/`XDG_*` isolé.
+- [x] Nouveaux fichiers de test formatés avec `rustfmt`. Le formatage global de l'ancien
+      code reste dans le lot 3 pour ne pas mélanger un reformatage massif au correctif.
+- [x] Revue à froid effectuée et lot commité.
+
+Choix retenus : refus immédiat de `deplacer --miroir` plutôt qu'une réorganisation du
+miroir ; rejet des listes ambiguës avant écriture ; conservation/restauration de la
+destination au lieu de la remplacer avant vérification ; reprise uniquement depuis un
+temporaire, jamais par ajout dans un fichier final existant ; conservation des copies
+déjà vérifiées lors d'une annulation ou d'un échec ultérieur ; réservation d'un
+temporaire uniquement pour les fichiers qui en utilisent un.
+
+Preuves :
+
+- Les 8 tests de `robustesse.rs` et le test de `miroir_incomplet.rs` échouaient sur la
+  base. Après correction de deux erreurs de harnais, les 9 échouaient pour les défauts
+  visés. L'assertion de mode du test miroir a été corrigée avec validation utilisateur :
+  elle compare désormais le mode initial réel, dépendant de l'umask.
+- Deux tests de `reprise.rs` et le test d'annulation de `sauvegarde.rs` échouent contre
+  l'ancien binaire et passent contre le nouveau. Les cas nominaux restent verts.
+- Première revue à froid : quatre bugs de restauration/annulation et deux collisions de
+  chemins ont été confirmés par lecture. Sept tests de `revue_froide.rs` couvrent ces
+  scénarios et la sur-réservation des dossiers ; ils sont rouges sur les binaires
+  sauvegardés d'avant correction et verts après. Les hooks de debug `CS_TEST_DIRECT` et
+  `CS_TEST_ECHEC_REPRISE` rendent les modes direct et retry déterministes. La
+  synchronisation du test de retry a été remplacée avec validation utilisateur.
+- Contre-revue : aucun bug bloquant restant. Ses remarques sur la documentation, la
+  sur-réservation des dossiers/liens et la course du test de retry ont été traitées.
+- État après corrections de revue : 35 tests Rust, 9 tests Python et 5 tests
+  d'intégration existants passent. Clippy `--all-targets -D warnings` et Ruff passent.
+
+Limites restantes :
+
+- Deux processus externes écrivant les mêmes destinations ne partagent toujours pas de
+  verrou interprocessus.
+- Après un arrêt brutal, une sauvegarde `.mimicopy-backup-*` peut rester sur disque ; sa
+  restauration n'est pas automatique.
+- Le contrôle des métadonnées source précède `remove_file` sans verrouiller les writers
+  externes ; la course entre ce contrôle et la suppression n'est pas éliminée.
+- Le `metadata().ok()?` de `analyser` peut encore confondre une course de fichier avec un
+  fichier déjà traité ; ce fail-open et le code de retour des remarques restent au lot 2.
+- `--liste --conflit demander` est encore converti en `ignorer`, la question ne portant
+  que sur les éléments top-level ; ce comportement sera tranché au lot 2.
+
+## Lot 2 — Fiabiliser les résultats et la file Python
+
+**Statut : à faire.** Effort : M.
+
+- Propager les erreurs de planification, de lecture et de nettoyage aux événements et
+  aux codes de retour.
+- Distinguer les fichiers non vérifiés (`modifie`, `sans_empreinte`, chemin absent).
+- Valider la configuration Python et garantir la libération de la file avec `try/finally`.
+- Remplacer les formats texte ambigus des listes et empreintes attendues.
+
+## Lot 3 — Verrouiller la qualité et la livraison
+
+**Statut : à faire.** Effort : M.
+
+- Isoler tous les tests avec `HOME`/`XDG_*` temporaires.
+- Couvrir déplacement, miroir, conflits, reprise, annulation et corruption à taille/date
+  identiques.
+- Rendre les contrôles sécurité et format bloquants, avec des messages d'erreur exacts.
+- Échouer l'installation si les dépendances indispensables restent absentes et documenter
+  la construction reproductible du binaire distribué.
+
+## Journal
+
+- [x] Lot 1 terminé, vérifié, revu à froid et commité.
+- [ ] Lot 2 terminé, vérifié et revu à froid.
+- [ ] Lot 3 terminé, vérifié et revu à froid.

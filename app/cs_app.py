@@ -1172,6 +1172,9 @@ class Application(Gtk.Application):
         if not chemins:
             ligne.printerr("Aucun fichier.\n")
             return 2
+        if mode == "deplacer" and options.get("miroir"):
+            ligne.printerr("Le mode miroir est incompatible avec un déplacement.\n")
+            return 2
         if mode == "verifier":
             self.ajouter(N.Tache("verifier", chemins))
         elif dest:

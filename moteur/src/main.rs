@@ -128,6 +128,9 @@ fn main() {
     if mode != Mode::Verifier && cfg.dest.as_os_str().is_empty() {
         sortir("--vers DOSSIER est obligatoire");
     }
+    if mode == Mode::Deplacer && cfg.miroir {
+        sortir("--miroir est incompatible avec deplacer");
+    }
     if cfg.sources.is_empty() && cfg.liste.is_none() && cfg.attendu.is_none() {
         sortir("aucune source");
     }

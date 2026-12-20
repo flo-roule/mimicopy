@@ -39,16 +39,31 @@ l'autre. Vous pouvez réordonner ou retirer celles qui attendent, ou suspendre l
    se fait sur le support lui-même et non dans la mémoire cache.
 3. Nouvelle copie des fichiers dont l'empreinte diffère. Si l'échec persiste, la copie
    fautive est renommée en `.echec-verification`.
-4. En déplacement, seuls les originaux dont la copie a été vérifiée sont supprimés. Sur
-   un même disque, le déplacement est un simple renommage, instantané et sans risque.
+4. En déplacement, seuls les originaux dont la copie a été vérifiée et qui n'ont pas
+   changé pendant l'opération sont supprimés. Sur un même disque, le déplacement est
+   un simple renommage, instantané et sans recopie.
 5. L'empreinte est enregistrée dans les attributs du fichier copié, pour pouvoir
    **revérifier plus tard** et détecter une corruption silencieuse.
 
 **Fichiers déjà présents, mode « Analyser » (recommandé)** : le moteur compare les
 contenus. Un fichier identique n'est pas recopié. Une copie interrompue reprend là où
-elle s'était arrêtée. Une copie abîmée (même taille et même date, contenu différent)
-est refaite. Pour un fichier réellement différent, votre choix s'applique : garder les
-deux, garder l'existant, remplacer s'il est plus ancien, ou remplacer.
+elle s'était arrêtée, uniquement depuis son fichier temporaire. Une copie abîmée (même
+taille et même date, contenu différent) est refaite. Pour un fichier réellement
+différent, votre choix s'applique : garder les deux, garder l'existant, remplacer s'il
+est plus ancien, ou remplacer.
+
+**Remplacements protégés** : une destination existante est conservée dans une sauvegarde
+`.mimicopy-backup-*` jusqu'à la vérification de la nouvelle copie. Tant que la copie n'est
+pas vérifiée, l'ancienne destination est restaurée en cas d'échec ou d'annulation. Une
+copie vérifiée est conservée même si une étape ultérieure échoue ou si l'opération est
+annulée ensuite. Les destinations,
+les temporaires et les listes chaînées ou ambiguës sont refusés avant la copie en cas de
+collision.
+
+**Déplacement et miroir** : ces deux modes sont incompatibles. Le miroir ne supprime
+rien lorsque la source n'a pas pu être parcourue ou comparée complètement. Si une source
+change pendant un déplacement, son original est conservé et l'opération signale une
+erreur de nettoyage.
 
 **Réseau** (Freebox, NAS, pCloud…) : en cas de coupure, la copie attend le retour de la
 connexion (10 minutes par défaut) au lieu d'échouer. Une limite de débit est réglable
@@ -65,6 +80,12 @@ ses fichiers : la revérification passe par l'historique.
 - L'icône a besoin de l'extension GNOME « AppIndicator » (activée par défaut sur Ubuntu).
 - La copie vers un dossier cloud (pCloud…) est vérifiée sur la copie locale du client,
   pas sur le serveur.
+- Après un arrêt brutal, une sauvegarde `.mimicopy-backup-*` peut rester dans le dossier.
+  Elle contient l'ancienne version ; sa restauration ou sa suppression reste manuelle.
+- Ne lancez pas deux moteurs sur les mêmes destinations. La file de l'application est
+  séquentielle, mais deux processus externes ne partagent pas de verrou commun.
+- Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
+  des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
 
 ## Sources
 
