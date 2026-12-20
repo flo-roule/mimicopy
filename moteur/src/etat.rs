@@ -89,6 +89,9 @@ pub struct Etat {
     pub fichiers_copies: AtomicU64,
     pub fichiers_verifies: AtomicU64,
     pub erreurs: AtomicU64,
+    /// Erreurs de planification ou de lecture graves (dossier illisible, lien
+    /// symbolique non copié…) : font échouer le code de retour final.
+    pub erreurs_planification: AtomicU64,
     pub sautes: AtomicU64,
     pub exclus: AtomicU64,
     pub plan_fini: AtomicBool,
@@ -126,6 +129,7 @@ impl Etat {
             fichiers_copies: AtomicU64::new(0),
             fichiers_verifies: AtomicU64::new(0),
             erreurs: AtomicU64::new(0),
+            erreurs_planification: AtomicU64::new(0),
             sautes: AtomicU64::new(0),
             exclus: AtomicU64::new(0),
             plan_fini: AtomicBool::new(false),
@@ -179,6 +183,14 @@ impl Etat {
 
     pub fn remarque(&self, r: String) {
         self.remarques.lock().unwrap().push(r);
+    }
+
+    /// Erreur de planification ou de lecture grave : journalisée en remarque
+    /// et comptabilisée pour faire échouer le code de retour final, contrairement
+    /// aux remarques informatives (fichier spécial ignoré, etc.).
+    pub fn erreur_planification(&self, r: String) {
+        self.erreurs_planification.fetch_add(1, Relaxed);
+        self.remarque(r);
     }
 
     pub fn phase(&self, p: &'static str) {

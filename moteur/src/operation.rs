@@ -792,7 +792,7 @@ impl Ctx {
                 }
             }
             if md.is_dir() {
-                e.remarque(format!("Un dossier porte déjà ce nom : {}", dst.display()));
+                e.erreur_planification(format!("Un dossier porte déjà ce nom : {}", dst.display()));
                 return;
             }
             match self.cfg.conflit.as_str() {
@@ -857,7 +857,7 @@ impl Ctx {
             return;
         }
         if let Err(x) = fs::create_dir_all(dst) {
-            e.remarque(format!("Impossible de créer le dossier {} : {}", dst.display(), message_io(&x)));
+            e.erreur_planification(format!("Impossible de créer le dossier {} : {}", dst.display(), message_io(&x)));
             plan.incomplets.push(src.into());
             return;
         }
@@ -869,14 +869,14 @@ impl Ctx {
                     match entree {
                         Ok(entree) => entrees.push(entree),
                         Err(x) => {
-                            e.remarque(format!("Dossier illisible {} : {}", src.display(), message_io(&x)));
+                            e.erreur_planification(format!("Dossier illisible {} : {}", src.display(), message_io(&x)));
                             plan.incomplets.push(src.into());
                         }
                     }
                 }
             }
             Err(x) => {
-                e.remarque(format!("Dossier illisible {} : {}", src.display(), message_io(&x)));
+                e.erreur_planification(format!("Dossier illisible {} : {}", src.display(), message_io(&x)));
                 plan.incomplets.push(src.into());
                 return;
             }
@@ -1201,7 +1201,7 @@ pub fn executer(cfg: Config) -> i32 {
     if cfg.liste.is_none() {
         for s in &cfg.sources {
             let Ok(m) = fs::symlink_metadata(s) else {
-                etat.remarque(format!("Introuvable : {}", s.display()));
+                etat.erreur_planification(format!("Introuvable : {}", s.display()));
                 continue;
             };
             let Some(nom) = s.file_name() else { continue };
@@ -1214,7 +1214,7 @@ pub fn executer(cfg: Config) -> i32 {
             if dossier {
                 if let Ok(c) = fs::canonicalize(s) {
                     if dest.starts_with(&c) {
-                        etat.remarque(format!("Impossible de copier un dossier dans lui-même : {}", s.display()));
+                        etat.erreur_planification(format!("Impossible de copier un dossier dans lui-même : {}", s.display()));
                         continue;
                     }
                 }
@@ -1387,7 +1387,7 @@ pub fn executer(cfg: Config) -> i32 {
     let mut liens_faits = Vec::new();
     for (s, d) in &plan.liens {
         if !ctx.dest.posix {
-            etat.remarque(format!("Lien symbolique non copié ({} ne les gère pas) : {}", ctx.dest.fstype, s.display()));
+            etat.erreur_planification(format!("Lien symbolique non copié ({} ne les gère pas) : {}", ctx.dest.fstype, s.display()));
             continue;
         }
         if fs::symlink_metadata(d).is_ok() {
@@ -1399,7 +1399,7 @@ pub fn executer(cfg: Config) -> i32 {
         }
         match fs::read_link(s).and_then(|cible| std::os::unix::fs::symlink(cible, d)) {
             Ok(_) => liens_faits.push(s.clone()),
-            Err(x) => etat.remarque(format!("Lien non copié {} : {}", s.display(), message_io(&x))),
+            Err(x) => etat.erreur_planification(format!("Lien non copié {} : {}", s.display(), message_io(&x))),
         }
     }
 
@@ -1644,6 +1644,7 @@ pub fn executer(cfg: Config) -> i32 {
 
     ctx.synchroniser();
     let erreurs = !plan.incomplets.is_empty()
+        || etat.erreurs_planification.load(Relaxed) > 0
         || !indices(ctx, &["echec_copie", "echec_verif", "echec_nettoyage"]).is_empty();
     fin(ctx, if erreurs { "erreurs" } else { "ok" }, &supprimes, rapporteur)
 }

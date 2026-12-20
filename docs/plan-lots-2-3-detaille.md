@@ -20,25 +20,37 @@ Décisions validées par l'utilisateur (2026-12-20) :
 
 ### 2.1 — Propager les erreurs de planification aux codes de retour
 
-**Effort : S.**
+**Effort : S. Statut : terminé (revue à froid + extension validée).**
 
-**Problème actuel :** dans `operation.rs:1638`, le code de retour final ne tient compte
-que de `plan.incomplets` et des états `echec_*`. Les `remarques` (ex: « Dossier illisible »,
-« Lien non copié ») ne remontent pas dans le code de retour. Une copie partielle avec des
-dossiers illisibles peut retourner `"ok"`.
+**Constat de réalisation :** le critère « dossier illisible » était déjà couvert par
+`plan.incomplets` (lot 1) ; le bug réel était les remarques graves sans compteur.
+Mécanisme retenu : `Etat::erreurs_planification` (AtomicU64) + méthode
+`Etat::erreur_planification()` qui journalise et compte ; lu dans le calcul final de
+`executer()` après `planificateur.join()` (pas de course).
 
 **Critères d'acceptation :**
 
-- [ ] Un dossier source illisible (permissions refusées) provoque un code de retour non nul
+- [x] Un dossier source illisible (permissions refusées) provoque un code de retour non nul
       et un événement `"resultat": "erreurs"`.
-- [ ] Un lien symbolique non copié (destination ne gérant pas les liens) provoque un code
-      de retour non nul.
-- [ ] Une remarque de type « Fichier spécial ignoré » (fifo, socket) ne provoque **pas**
+- [x] Un lien symbolique non copié (destination ne gérant pas les liens, ou échec de création
+      du lien) provoque un code de retour non nul.
+- [x] Une remarque de type « Fichier spécial ignoré » (fifo, socket) ne provoque **pas**
       d'erreur (comportement volontaire).
-- [ ] Test Rust : `planification_incomplete.rs` — crée un dossier sans permission de lecture,
-      vérifie que le code de retour est 1 et que `"resultat"` vaut `"erreurs"`.
+- [x] Test Rust : `moteur/tests/planification_incomplete.rs` (6 tests, rouge/vert prouvé).
 
-**Fichiers :** `moteur/src/operation.rs` (fonction `executer`, fin), `moteur/tests/planification_incomplete.rs` (nouveau).
+**Extension validée par l'utilisateur (2026-12-20)** après revue à froid, même mécanisme :
+- [x] M1 : source top-level introuvable (`executer`, ex-l. 1204) → code non nul. Change un
+      contrat visible : une source absente fait désormais échouer l'opération (code 1).
+- [x] M2 : fichier source face à un dossier de même nom dans la destination
+      (`planifier_fichier`, ex-l. 795) → code non nul, politique de conflit inchangée.
+- [x] M3 : destination à l'intérieur de la source (`executer`, ex-l. 1217) → code non nul.
+- [x] Test « dossier illisible » sauté proprement sous uid 0 (chmod 000 inopérant).
+
+**Reste à arbitrer (signalé par la revue, non traité)** : « Non supprimé (miroir) »,
+« Miroir ignoré, comparaison incomplète », « Le fichier d'empreintes n'a pas pu être
+écrit », lien dont la destination existe compté en `sautes`, « Introuvable » de
+`verifier()` (lot 2.2). Le compteur n'est pas exposé dans l'événement JSON `fin`
+(contrat d'interface, à décider).
 
 ### 2.2 — Distinguer les fichiers non vérifiés dans `verifier`
 
@@ -281,7 +293,7 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 
 - [x] Cadrage : worktree `vibe/lots-2-3-robustesse` créé depuis `bd65c78`, décisions
       validées (JSON Lines, refus `--liste --conflit demander`, cargo fmt préalable).
-- [ ] Lot 2.1 terminé, vérifié, revu à froid et commité.
+- [x] Lot 2.1 terminé, vérifié, revu à froid et commité (avec extension M1/M2/M3 validée).
 - [ ] Lot 2.2 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.3 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.4 terminé, vérifié, revu à froid et commité.
