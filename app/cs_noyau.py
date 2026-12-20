@@ -517,18 +517,41 @@ class File:
             self._fil.start()
 
     def _travailler(self, tache):
-        cfg = charger_config()
-
         def suivi(_t, ev):
             if ev.get("t") in ("progres", "fin", "erreur", "lance"):
                 ecrire_etat(self)
 
         tache.ecouteurs.append(suivi)
-        tache.executer(cfg)
-        self._changement()
-        with self.verrou:
-            self._fil = None
-        self._lancer_si_libre()
+        try:
+            cfg = charger_config()
+            tache.executer(cfg)
+        except Exception as e:
+            # Lot 2.4 : une exception inattendue ne doit jamais bloquer la file.
+            # La boucle de lecture du moteur est morte, une commande « annuler »
+            # sur stdin ne serait pas traitée : on tue le processus s'il vit
+            # encore, pour ne pas laisser de moteur orphelin.
+            print(f"mimicopy : {tache.titre} : exception inattendue : {e!r}", file=sys.stderr)
+            if tache.proc and tache.proc.poll() is None:
+                try:
+                    tache.proc.kill()
+                    tache.proc.wait()
+                except OSError:
+                    pass
+            if tache.etat not in ("fini", "annule", "erreurs", "erreur"):
+                # Chemin habituel de signalement (cf. executer, OSError de lancement) :
+                # met à jour etat/fin et notifie les écouteurs. Si « fin » était déjà
+                # traité, on conserve le résultat réel plutôt que de l'écraser.
+                tache._evenement({"t": "erreur", "message": f"Erreur interne : {e}"})
+        finally:
+            with self.verrou:
+                self._fil = None
+            try:
+                self._changement()
+            finally:
+                # Même si la notification de changement lève (callback sur_changement
+                # défaillant, erreur non-OSError dans ecrire_etat), l'enchaînement
+                # automatique doit avoir lieu : la file ne reste jamais bloquée.
+                self._lancer_si_libre()
 
 
 def ecrire_etat(file):

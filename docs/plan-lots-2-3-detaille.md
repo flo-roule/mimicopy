@@ -116,22 +116,30 @@ envisager) ; `_migrer()` s'exécute à l'import de `cs_noyau` et peut renommer l
 
 ### 2.4 — Garantir la libération de la file avec `try/finally`
 
-**Effort : S.**
-
-**Problème actuel :** dans `cs_noyau.py:448`, `File._travailler()` appelle `tache.executer(cfg)`
-puis `self._lancer_si_libre()`. Si `executer` lève une exception inattendue (autre que les
-`OSError` déjà catchées), `self._fil` reste non-None et la file est bloquée définitivement.
+**Effort : S. Statut : terminé (revue à froid, OK pour intégrer).**
 
 **Critères d'acceptation :**
 
-- [ ] `_travailler()` enveloppe `tache.executer(cfg)` dans un `try/finally` qui garantit
-      `self._fil = None` et `self._lancer_si_libre()` dans tous les cas.
-- [ ] Une exception dans `executer` est catchée, journalisée, et marque la tâche en état
-      `"erreur"` avec un message explicite.
-- [ ] Test Python : simule une exception dans `Tache.executer` (mock), vérifie que la file
-      passe à la tâche suivante.
+- [x] `_travailler()` enveloppe `charger_config()` + `tache.executer(cfg)` dans un
+      `try/except/finally` qui garantit dans tous les cas `self._fil = None` (sous
+      verrou), `self._changement()`, `self._lancer_si_libre()` — y compris si
+      `_changement()` lève (imbrication `try/finally`, retouche post-revue).
+- [x] Une exception dans `executer` est journalisée sur stderr, le sous-processus vivant
+      est tué (`proc.kill()` + `wait()` — la voie gracieuse `annuler` est écartée : la
+      boucle de lecture est morte), et la tâche passe en état `"erreur"` via
+      `tache._evenement(...)` sauf si un état final était déjà atteint (résultat réel
+      conservé).
+- [x] Tests Python : `TestFileRobustesse` (4 tests, mocks + `threading.Event`, attentes
+      bornées, 20 relances sans flaky) : exception dans `executer` → tâche en « erreur »
+      + enchaînement + `_fil` réinitialisé + processus orphelin tué ; exception après
+      `fin` → résultat conservé ; enchaînement nominal ; callback `sur_changement`
+      défaillant → enchaînement garanti.
 
-**Fichiers :** `app/cs_noyau.py` (méthode `File._travailler`), `tests/test_noyau.py`.
+**Reste à arbitrer (signalé par la revue, pré-existant, non traité)** : écritures
+concurrentes de `ETAT + ".tmp"` depuis plusieurs fils (JSON transitoirement corrompu
+possible, lu par `cs_icone.py` qui attrape le `ValueError`) — piste : tmp unique par fil
+ou verrou dans `ecrire_etat`, lot dédié. Rappel : `_migrer()` à l'import de `cs_noyau`
+→ lot 3.1.
 
 ### 2.5 — Formats non ambigus pour `--liste` et `--attendu`
 
@@ -318,7 +326,7 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 - [x] Lot 2.2 terminé, vérifié, revu à froid et commité (avec extensions validées :
       dossier illisible, exclusions dans verifier).
 - [x] Lot 2.3 terminé, vérifié, revu à froid et commité.
-- [ ] Lot 2.4 terminé, vérifié, revu à froid et commité.
+- [x] Lot 2.4 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.5 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.6 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 3.1 terminé, vérifié, revu à froid et commité.

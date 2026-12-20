@@ -283,5 +283,173 @@ class TestValidationConfig(unittest.TestCase):
             DEFAUTS["favoris"][:] = []
 
 
+class TestFileRobustesse(unittest.TestCase):
+    """Lot 2.4 — File._travailler() libère la file même si Tache.executer() lève.
+
+    ETAT et CONFIG sont redirigés vers un répertoire temporaire : les tests
+    n'écrivent rien sur le vrai système. La file travaille dans un thread :
+    les attentes sont actives et bornées (pas de sleep illimité).
+    """
+
+    def setUp(self):
+        import subprocess
+        import threading
+        import time
+        from unittest import mock
+
+        import cs_noyau
+
+        self.N = cs_noyau
+        self._subprocess = subprocess
+        self._threading = threading
+        self._time = time
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for nom in ("ETAT", "CONFIG"):
+            p = mock.patch.object(cs_noyau, nom, os.path.join(self._tmp.name, nom.lower()))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def attendre(self, condition, timeout=5.0):
+        """Attente active bornée : le travail de la file se fait dans un thread."""
+        fin = self._time.monotonic() + timeout
+        while self._time.monotonic() < fin:
+            if condition():
+                return True
+            self._time.sleep(0.01)
+        return condition()
+
+    def tache_simulee(self, nom):
+        """Tache réelle (état, écouteurs) dont executer sera remplacé par un mock."""
+        return self.N.Tache("copier", [f"/src/{nom}"], f"/dst/{nom}", titre=nom)
+
+    def test_exception_dans_executer_libere_la_file(self):
+        """Exception inattendue : tâche en « erreur », file enchaîne, _fil réinitialisé."""
+        import contextlib
+        import io
+
+        depart = self._threading.Event()
+        proc = self._subprocess.Popen(["sleep", "30"])  # moteur vivant au plantage
+        self.addCleanup(proc.kill)
+
+        def executer_fautif(cfg):
+            t1.proc = proc
+            depart.wait(timeout=5)  # t2 est déjà dans la file au moment du plantage
+            raise RuntimeError("moteur parti en vrille")
+
+        def executer_ok(cfg):
+            t2._evenement({"t": "fin", "resultat": "ok"})
+
+        t1 = self.tache_simulee("fautive")
+        t1.executer = executer_fautif
+        t2 = self.tache_simulee("suivante")
+        t2.executer = executer_ok
+        file = self.N.File()
+
+        tampon = io.StringIO()
+        with contextlib.redirect_stderr(tampon):
+            file.ajouter(t1)
+            file.ajouter(t2)  # rien ne démarre : le fil de t1 est encore vivant
+            depart.set()
+
+            self.assertTrue(self.attendre(lambda: t2.etat == "fini"),
+                            "la file doit enchaîner malgré l'exception dans executer")
+            self.assertTrue(self.attendre(lambda: file._fil is None),
+                            "self._fil doit être réinitialisé")
+
+        self.assertEqual(t1.etat, "erreur")
+        self.assertIsNotNone(t1.fin)
+        self.assertIn("vrille", t1.fin.get("message", ""))
+        self.assertIn("vrille", tampon.getvalue(), "l'exception doit être journalisée")
+        self.assertIsNone(file._fil)
+        self.assertIsNotNone(proc.poll(), "le sous-processus orphelin doit être terminé")
+
+    def test_exception_apres_fin_conserve_le_resultat(self):
+        """Si l'événement « fin » était déjà traité, l'exception ne l'efface pas."""
+        def executer(cfg):
+            t1._evenement({"t": "fin", "resultat": "ok"})
+            raise RuntimeError("après coup")
+
+        t1 = self.tache_simulee("terminee")
+        t1.executer = executer
+        file = self.N.File()
+        file.ajouter(t1)
+
+        self.assertTrue(self.attendre(lambda: file._fil is None),
+                        "la file doit être libérée même après une exception tardive")
+        self.assertEqual(t1.etat, "fini")
+
+    def test_changement_defaillant_ne_bloque_pas_la_file(self):
+        """Retouche revue lot 2.4 : si _changement() lève dans _travailler (callback
+        sur_changement défaillant, erreur non-OSError de ecrire_etat), _lancer_si_libre()
+        doit quand même être appelé : la file ne reste pas bloquée. L'exception du
+        callback peut se propager (le fil de travail meurt en journalisant) — ce qui
+        est verrouillé ici, c'est l'enchaînement automatique."""
+        import contextlib
+        import io
+
+        depart = self._threading.Event()
+
+        def executer_premiere(cfg):
+            depart.wait(timeout=5)  # t2 est dans la file quand t1 se termine
+            t1._evenement({"t": "fin", "resultat": "ok"})
+
+        def executer_seconde(cfg):
+            t2._evenement({"t": "fin", "resultat": "ok"})
+
+        def changement_qui_leve():
+            # Ne lève que depuis les fils de travail : ajouter() (fil principal)
+            # doit pouvoir poser les tâches pour mettre en place le scénario.
+            if self._threading.current_thread() is not self._threading.main_thread():
+                raise RuntimeError("callback défaillant")
+
+        t1 = self.tache_simulee("premiere")
+        t1.executer = executer_premiere
+        t2 = self.tache_simulee("seconde")
+        t2.executer = executer_seconde
+        file = self.N.File(sur_changement=changement_qui_leve)
+
+        with contextlib.redirect_stderr(io.StringIO()):  # traces des fils qui meurent
+            file.ajouter(t1)
+            file.ajouter(t2)  # rien ne démarre : le fil de t1 est encore vivant
+            depart.set()
+
+            self.assertTrue(self.attendre(lambda: t2.etat == "fini"),
+                            "la tâche suivante doit démarrer malgré le callback défaillant")
+            self.assertTrue(self.attendre(lambda: file._fil is None))
+            self.attendre(lambda: self._threading.active_count() == 1)  # laisse les fils mourir
+
+        self.assertEqual(t1.etat, "fini")
+        self.assertEqual(t2.etat, "fini")
+        self.assertIsNone(file._fil)
+
+    def test_enchainement_nominal_deux_taches(self):
+        """Comportement nominal inchangé : deux tâches qui réussissent s'enchaînent."""
+        ordre = []
+
+        def executer_de(t, nom):
+            def executer(cfg):
+                ordre.append(nom)
+                t._evenement({"t": "fin", "resultat": "ok"})
+            return executer
+
+        t1 = self.tache_simulee("premiere")
+        t1.executer = executer_de(t1, "premiere")
+        t2 = self.tache_simulee("seconde")
+        t2.executer = executer_de(t2, "seconde")
+
+        changements = []
+        file = self.N.File(sur_changement=lambda: changements.append(True))
+        file.ajouter(t1)
+        file.ajouter(t2)
+
+        self.assertTrue(self.attendre(lambda: t2.etat == "fini" and file._fil is None))
+        self.assertEqual(ordre, ["premiere", "seconde"])
+        self.assertEqual(t1.etat, "fini")
+        self.assertEqual(t2.etat, "fini")
+        self.assertIsNone(file._fil)
+        self.assertTrue(changements, "sur_changement doit être notifié")
+
+
 if __name__ == "__main__":
     unittest.main()
