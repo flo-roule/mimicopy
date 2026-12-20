@@ -245,7 +245,8 @@ sans utiliser Mimicopy le cas échéant.
 
 **Limites documentées** : `ETAT` (XDG_RUNTIME_DIR) non surveillé ; `XDG_*` personnalisés
 non couverts ; `find` GNU (projet Linux/Nautilus) ; fenêtre mineure avant le `trap` dans
-`integration.sh` (préexistant pour TMP2/TMP3).
+`integration.sh` (préexistant pour TMP2/TMP3) — **résolu par le lot 3.2** (trap armé avant
+le premier scénario, tous les bacs enregistrés).
 
 **Effet de bord assumé** : un processus qui importe `cs_noyau` sans être l'app ou l'icône
 ne déclenche plus la reprise 2.0 ; cas « extension Nautilus seule après MAJ sans
@@ -253,34 +254,83 @@ réinstallation » auto-cicatrisant au premier lancement de l'app.
 
 ### 3.2 — Couvrir les scénarios métier manquants en tests d'intégration
 
-**Effort : M.**
+**Effort : M. Statut : terminé (revue à froid approfondie, OK + retouches).**
 
 **Problème actuel :** `tests/integration.sh` ne couvre que 5 cas simples (copie, vérif,
 corruption, BLAKE2b, SHA-256). Manquent : déplacement, miroir, conflits, reprise, annulation.
 
 **Critères d'acceptation :**
 
-- [ ] **Déplacement** : copie puis suppression de la source ; vérifie que la source a disparu
-      et que la destination est vérifiée.
-- [ ] **Déplacement avec source modifiée** : modifie la source pendant la copie (via hook
+- [x] **Déplacement** : copie puis suppression de la source ; vérifie que la source a disparu
+      et que la destination est vérifiée. (test 6)
+- [x] **Déplacement avec source modifiée** : modifie la source pendant la copie (via hook
       `CS_TEST_*`), vérifie que l'original est conservé et que l'état est `echec_nettoyage`.
-- [ ] **Miroir** : destination avec un fichier en trop ; vérifie que le fichier est supprimé
-      après confirmation (ou avec `--miroir-confirme`).
-- [ ] **Miroir avec source incomplète** : dossier source illisible ; vérifie que rien n'est
-      supprimé de la destination.
-- [ ] **Conflit `renommer`** : deux sources avec le même nom ; vérifie que les deux sont
-      copiées avec des noms distincts.
-- [ ] **Reprise sur copie interrompue** : interrompt une copie (SIGKILL ou hook), relance,
-      vérifie que la copie reprend depuis le temporaire.
-- [ ] **Annulation** : lance une copie, envoie `annuler` sur stdin, vérifie code retour 2
-      et que les fichiers déjà vérifiés sont conservés.
-- [ ] **Corruption à taille/date identiques** : copie, modifie le contenu sans changer la
-      taille ni le mtime, revérifie ; vérifie que `corrompu` est détecté.
-- [ ] Chaque scénario est un bloc indépendant dans `tests/integration.sh` avec son propre
-      `mktemp -d` et cleanup.
+      (test 7 — modification obtenue par synchronisation « pause » en release, sans hook,
+      voir constat)
+- [x] **Miroir** : destination avec un fichier en trop ; vérifie que le fichier est supprimé
+      après confirmation (ou avec `--miroir-confirme`). (tests 9 et 10, + refus test 8)
+- [x] **Miroir avec source incomplète** : dossier source illisible ; vérifie que rien n'est
+      supprimé de la destination. (test 11, garde-fou uid 0)
+- [x] **Conflit `renommer`** : deux sources avec le même nom ; vérifie que les deux sont
+      copiées avec des noms distincts. (test 12)
+- [x] **Reprise sur copie interrompue** : interrompt une copie (SIGKILL ou hook), relance,
+      vérifie que la copie reprend depuis le temporaire. (test 13 — temporaire créé par le
+      test avec le début de la source, message « reprise à N octets » asserté)
+- [x] **Annulation** : lance une copie, envoie `annuler` sur stdin, vérifie code retour 2
+      et que les fichiers déjà vérifiés sont conservés. (test 14 — synchronisé par
+      pause/preuve, déterministe)
+- [x] **Corruption à taille/date identiques** : copie, modifie le contenu sans changer la
+      taille ni le mtime, revérifie ; vérifie que `corrompu` est détecté. (test 15, sonde
+      xattr réutilisée)
+- [x] Chaque scénario est un bloc indépendant dans `tests/integration.sh` avec son propre
+      `mktemp -d` et cleanup. (bacs enregistrés dans `BACS`, trap unique `nettoyage`)
+
+**Constat de réalisation :**
+
+- 10 nouveaux blocs (tests 6 à 15) dans `tests/integration.sh`, helpers
+  `ok`/`die`/`attendre_motif`/`lancer_controle`/`terminer_controle`/`preparer_miroir`/
+  `fichier_rempli`. En-tête du script mis à jour (liste des scénarios).
+- **Tous les scénarios tournent sur le binaire release, sans hook ni binaire debug ni
+  modification du moteur.** Les hooks `CS_TEST_*` étant inertes en release, les scénarios
+  7 et 14 (course inévitable sinon) sont rendus déterministes par synchronisation : le test
+  pilote le moteur par stdin (commandes « pause »/« reprendre »/« annuler ») via un fifo et
+  n'agit qu'après preuve d'état observée dans les événements JSON (« "pause":true »,
+  « "etat":"verifie" »), `--limite` garantissant que l'opération est encore en cours.
+- Tests 6/7 : destination préexistante + `--conflit ecraser` pour forcer le chemin
+  « copie + vérification + nettoyage » (sinon raccourci « renommage même disque » de
+  `executer()`, sans copie). Tests 8-11 : `--conflit ecraser` pour que la question
+  « conflits » (dossier miroir préexistant) ne consomme pas la réponse « miroir ».
+- Trap de nettoyage armé avant le premier scénario (corrige au passage la « fenêtre mineure
+  avant le trap » signalée en limites du lot 3.1) ; `chmod -R u+rwX` préalable pour le
+  dossier chmod 000 du test 11.
+- Preuves : 15/15 verts ; 5 relances consécutives + 1 exécution sous charge CPU (8 cœurs
+  saturés) sans échec ; contrôles négatifs concluants (sans temporaire → pas de message de
+  reprise ; sans modification pendant l'opération → source supprimée ; sans restauration du
+  mtime → « modifie » et non « corrompu ») ; vrai HOME inchangé, aucun résidu dans /tmp.
+
+
+**Retouches post-revue (validées empiriquement)** : test 7 — assertion renforcée par
+`cmp` destination/source (5/5 runs + 1 sous charge CPU, justification déterministe
+documentée : pause dès le démarrage + `--limite` => le copieur lit jusqu'au nouvel EOF) ;
+tous les bacs (TMP, TMP2, TMP3) enregistrés dans `BACS` dès leur création (preuve
+anti-régression par run saboté : aucun résidu) ; message du test 12 reformulé (pas de
+« vérifiés » non asserté).
+
+**Écarts au plan initial, assumés et documentés** : test 7 — source modifiée pendant une
+**pause** (hooks inertes en release) plutôt que pendant une copie active, chemin de
+détection identique (`MetaSource` au nettoyage) ; test 13 — temporaire **fabriquée** par
+le test plutôt qu'une vraie interruption SIGKILL (chemin reprise réel exercé, validation
+par hash du préfixe). Réserves mineures documentées : faux rouge bruyant possible du
+test 14 sous très forte charge (>~3,5 s entre preuve et pause) ; interruption réelle avec
+destination préexistante (`.mimicopy-backup-*`) non couverte ; raccourci « renommage même
+disque » (`deplace_direct`) non couvert en intégration — ajouts séparés possibles.
+Comportement observé mais volontairement non asserté : à l'annulation, la copie non
+vérifiée en cours est supprimée par `finaliser_sauvegardes` (politique de nettoyage, à
+verrouiller dans un lot dédié si souhaité).
 
 **Fichiers :** `tests/integration.sh` (extension massive), éventuellement hooks `CS_TEST_*`
-additionnels dans `moteur/src/operation.rs`.
+additionnels dans `moteur/src/operation.rs`. (Réalisé : `tests/integration.sh` seul, aucun
+hook ajouté.)
 
 ### 3.3 — Rendre les contrôles sécurité et format bloquants
 
@@ -373,6 +423,8 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 - [x] Lot 2.6 terminé, vérifié, revu à froid et commité (refus étendu au défaut et aux
       formes combinées).
 - [x] Lot 3.1 terminé, vérifié, revu à froid et commité (garde-fou recentré sur les résidus).
-- [ ] Lot 3.2 terminé, vérifié, revu à froid et commité.
+- [x] Lot 3.2 : scénarios d'intégration écrits et exécutés (15/15 verts, relances et charge
+      CPU) — validation, revue à froid et commit en attente (agent principal).
+- [x] Lot 3.2 terminé, vérifié, revu à froid et commité (15 scénarios, 100 % release).
 - [x] Lot 3.3 terminé, vérifié, revu à froid et commité (2 commits : fmt puis check.sh).
 - [ ] Lot 3.4 terminé, vérifié, revu à froid et commité.
