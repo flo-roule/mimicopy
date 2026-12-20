@@ -24,6 +24,16 @@ else
     exit 1
 fi
 
+# Les tests 2 et 3 supposent que le système de fichiers de $TMP garde les
+# attributs étendus user.* : l'empreinte de la copie y est enregistrée
+# (user.mimicopy) puis relue par verifier. Sonde equivalente à celle des
+# tests Rust : sans ce support, on saute ces tests au lieu d'échouer.
+XATTR=0
+if python3 -c 'import os,sys; f=sys.argv[1]; open(f,"w").write("x"); os.setxattr(f,"user.mimicopy",b"x"); os.remove(f)' "$TMP/.sonde-xattr" 2>/dev/null; then
+    XATTR=1
+fi
+
+if [ "$XATTR" = "1" ]; then
 echo "== Test 2 : vérification d'intégrité =="
 if "$MOTEUR" verifier "$TMP/dest/source.txt" > /dev/null 2>&1; then
     echo "  OK: vérification passée"
@@ -34,13 +44,23 @@ fi
 
 echo "== Test 3 : détection de corruption =="
 echo "corrupted" > "$TMP/dest/source.txt"
-RESULT=$("$MOTEUR" verifier "$TMP/dest/source.txt" 2>&1)
+# Lot 2.2 : verifier renvoie désormais un code non nul quand un fichier est
+# « modifie » ou « sans_empreinte » (contrat volontaire, validé par le plan).
+# Sous set -e, une substitution de commande en échec interromtrait le script :
+# on capture le code à part. Ce que le test vérifie (la détection de
+# corruption dans la sortie) est inchangé.
+RC=0
+RESULT=$("$MOTEUR" verifier "$TMP/dest/source.txt" 2>&1) || RC=$?
+echo "  (code de retour de verifier : $RC)"
 if echo "$RESULT" | grep -q '"etat":"modifie"\|"etat":"corrompu"\|"corrompus":[1-9]\|"modifies":[1-9]'; then
     echo "  OK: corruption détectée"
 else
     echo "  ÉCHEC: corruption non détectée"
     echo "$RESULT"
     exit 1
+fi
+else
+    echo "== Tests 2 et 3 ignorés : le système de fichiers de \$TMP ne garde pas les attributs étendus user.* =="
 fi
 
 echo "== Test 4 : copie avec empreinte BLAKE2b =="

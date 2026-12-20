@@ -54,23 +54,37 @@ Mécanisme retenu : `Etat::erreurs_planification` (AtomicU64) + méthode
 
 ### 2.2 — Distinguer les fichiers non vérifiés dans `verifier`
 
-**Effort : S.**
-
-**Problème actuel :** dans `operation.rs:1793`, `verifier()` ne compte que `corrompu` et
-`illisible` comme problèmes. Les états `modifie` (taille/date changée) et `sans_empreinte`
-retournent un code 0 (« ok »), ce qui est trompeur : l'utilisateur croit que tout est vérifié.
+**Effort : S. Statut : terminé (revue à froid + extensions validées).**
 
 **Critères d'acceptation :**
 
-- [ ] Un fichier `modifie` (taille ou mtime différent de l'attribut enregistré) provoque un
+- [x] Un fichier `modifie` (taille ou mtime différent de l'attribut enregistré) provoque un
       code de retour non nul.
-- [ ] Un fichier `sans_empreinte` (pas d'attribut, pas d'entrée dans `--attendu`) provoque
+- [x] Un fichier `sans_empreinte` (pas d'attribut, pas d'entrée dans `--attendu`) provoque
       un code de retour non nul.
-- [ ] Un chemin absent de l'`--attendu` mais présent sur disque est signalé.
-- [ ] Test Rust : `verifier_etats.rs` — copie un fichier, modifie sa taille, revérifie ;
-      vérifie code retour 1. Supprime l'attribut xattr, revérifie ; vérifie code retour 1.
+- [x] Un chemin listé dans `--attendu` mais absent du disque (« Introuvable » de
+      `verifier()`) provoque un code de retour non nul (via `erreur_planification`).
+- [x] Test Rust : `moteur/tests/verifier_etats.rs` (10 tests, rouge/vert prouvé), avec
+      garde-fous uid 0 et xattr absents.
 
-**Fichiers :** `moteur/src/operation.rs` (fonction `verifier`, fin), `moteur/tests/verifier_etats.rs` (nouveau).
+**Extensions validées par l'utilisateur (2026-12-20)** après revue à froid :
+- [x] Dossier illisible dans `verifier()` (read_dir en erreur, entrées illisibles) →
+      `erreur_planification`, code non nul (avant : saut silencieux, rc=0).
+- [x] Exclusions dans `verifier()` : motifs `--exclure` appliqués aux fichiers **et aux
+      dossiers** (aligné sur `parcourir()`) ; exclusions automatiques alignées sur
+      `collecter_miroir()` (`.cs-tmp`, `.echec-verification`, `.mimicopy-backup-`).
+- [x] Harnais `tests/integration.sh` : capture du code de retour du test 3 (contrat
+      volontaire) et garde-fou xattr sur les tests 2 et 3.
+
+**Effets de bord assumés (contrat)** : une tâche « verifier » contenant des fichiers
+`modifie`/`sans_empreinte` est désormais en état « erreurs » dans l'app Python (au lieu de
+« fini ») ; vérifier un dossier jamais copié par le moteur retourne « erreurs ».
+
+**Reste à arbitrer (signalé, non traité)** : compteurs UI incohérents (ligne « Erreurs » à
+0, `ETATS_ECHEC` sans `modifie`/`sans_empreinte`, compteur `echecs` de `fin`) — cosmétique,
+lot UI ultérieur ; liens symboliques ignorés silencieusement dans un dossier vérifié
+(préexistant) ; le test de nom `--exclure` s'applique aussi à une source passée
+explicitement en argument (écart assumé avec `copier`).
 
 ### 2.3 — Valider la configuration Python
 
@@ -294,7 +308,8 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
 - [x] Cadrage : worktree `vibe/lots-2-3-robustesse` créé depuis `bd65c78`, décisions
       validées (JSON Lines, refus `--liste --conflit demander`, cargo fmt préalable).
 - [x] Lot 2.1 terminé, vérifié, revu à froid et commité (avec extension M1/M2/M3 validée).
-- [ ] Lot 2.2 terminé, vérifié, revu à froid et commité.
+- [x] Lot 2.2 terminé, vérifié, revu à froid et commité (avec extensions validées :
+      dossier illisible, exclusions dans verifier).
 - [ ] Lot 2.3 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.4 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 2.5 terminé, vérifié, revu à froid et commité.

@@ -1739,15 +1739,38 @@ fn verifier(cfg: Config) -> i32 {
     }
     while let Some(p) = pile.pop() {
         let Ok(m) = fs::symlink_metadata(&p) else {
-            etat.remarque(format!("Introuvable : {}", p.display()));
+            etat.erreur_planification(format!("Introuvable : {}", p.display()));
             continue;
         };
         if m.is_dir() {
-            if let Ok(r) = fs::read_dir(&p) {
-                let mut v: Vec<PathBuf> = r.filter_map(|x| x.ok()).map(|x| x.path()).collect();
-                v.sort();
-                v.reverse();
-                pile.extend(v);
+            // Comme parcourir() à la copie : un dossier dont le nom matche un
+            // motif --exclure n'est pas descendu. Les exclusions automatiques
+            // (fichiers temporaires, sauvegardes) restent propres aux fichiers.
+            let nom = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if ctx.exclu(&nom) {
+                etat.exclus.fetch_add(1, Relaxed);
+                continue;
+            }
+            match fs::read_dir(&p) {
+                Ok(r) => {
+                    let mut v: Vec<PathBuf> = Vec::new();
+                    for entree in r {
+                        match entree {
+                            Ok(x) => v.push(x.path()),
+                            Err(x) => etat.erreur_planification(format!(
+                                "Entrée illisible dans {} : {}",
+                                p.display(),
+                                message_io(&x)
+                            )),
+                        }
+                    }
+                    v.sort();
+                    v.reverse();
+                    pile.extend(v);
+                }
+                Err(x) => {
+                    etat.erreur_planification(format!("Dossier illisible {} : {}", p.display(), message_io(&x)))
+                }
             }
             continue;
         }
@@ -1755,7 +1778,18 @@ fn verifier(cfg: Config) -> i32 {
             continue;
         }
         let nom = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if nom.starts_with("empreintes-") || nom.ends_with(".mimicopy-tmp") {
+        if ctx.exclu(&nom) {
+            etat.exclus.fetch_add(1, Relaxed);
+            continue;
+        }
+        // Mêmes exclusions automatiques que collecter_miroir(), plus les
+        // fichiers d'empreintes écrits dans la destination.
+        if nom.starts_with("empreintes-")
+            || nom.ends_with(".mimicopy-tmp")
+            || nom.ends_with(".cs-tmp")
+            || nom.ends_with(".echec-verification")
+            || nom.contains(".mimicopy-backup-")
+        {
             continue;
         }
         let mut f = Fichier { src: p.clone(), dst: p.clone(), taille: m.len(), source: None, h_src: None, h_dst: None, etat: "prevu", analyse: false, message: String::new() };
@@ -1807,6 +1841,10 @@ fn verifier(cfg: Config) -> i32 {
             return fin(ctx, "annule", &[], rapporteur);
         }
     }
-    let probleme = !indices(ctx, &["corrompu", "illisible"]).is_empty();
+    // Un fichier « modifie » ou « sans_empreinte » n'a pas été vérifié : ce
+    // n'est pas un « ok ». Les états restent distingués dans les événements,
+    // seul le résultat final change.
+    let probleme = !indices(ctx, &["corrompu", "illisible", "modifie", "sans_empreinte"]).is_empty()
+        || etat.erreurs_planification.load(Relaxed) > 0;
     fin(ctx, if probleme { "erreurs" } else { "ok" }, &[], rapporteur)
 }
