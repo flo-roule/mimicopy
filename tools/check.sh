@@ -26,19 +26,33 @@ echo "== Sécurité Python (bandit) =="
 bandit -r app/ -q -s B404,B603,B108 2>&1
 
 echo "== Audit dépendances Rust (cargo-audit) =="
-(cd moteur && cargo audit 2>&1) || echo "-- ignoré : vulnérabilités détectées (voir détail)"
+if ! (cd moteur && cargo audit 2>&1); then
+    echo "ERREUR : échec de cargo audit — vulnérabilités détectées ou erreur d'exécution (outil absent, réseau ?) ; voir le détail ci-dessus" >&2
+    exit 1
+fi
 
 echo "== Audit dépendances Python (pip-audit) =="
 # Mimicopy n'a pas de dépendances Python externes (std lib + GTK système).
 # pip-audit n'est lancé que si un requirements.txt existe.
 if [ -f requirements.txt ]; then
-    pip-audit -r requirements.txt 2>&1 || echo "-- ignoré : vulnérabilités détectées (voir détail)"
+    if ! pip-audit -r requirements.txt 2>&1; then
+        echo "ERREUR : échec de pip-audit — vulnérabilités détectées ou erreur d'exécution (outil absent, réseau ?) ; voir le détail ci-dessus" >&2
+        exit 1
+    fi
 else
     echo "-- ignoré : pas de requirements.txt (aucune dépendance Python externe)"
 fi
 
 echo "== Détection de secrets (gitleaks) =="
-gitleaks dir --no-banner --exit-code 0 . 2>&1 | head -30
+# Pas de pipe direct vers head : sans pipefail, le code de retour du pipe serait
+# celui de head (toujours 0) et masquerait un échec de gitleaks.
+if gitleaks_sortie=$(gitleaks dir --no-banner --exit-code 1 --verbose . 2>&1); then
+    printf '%s\n' "$gitleaks_sortie" | head -30
+else
+    printf '%s\n' "$gitleaks_sortie" | head -30
+    echo "ERREUR : échec de gitleaks — secrets détectés ou erreur d'exécution (outil absent ?) ; voir le détail ci-dessus (tronqué à 30 lignes)" >&2
+    exit 1
+fi
 
 echo "== Analyse sécurité (semgrep) =="
 # Passe 1 : bloquante sur les findings ERROR (sécurité) uniquement
@@ -47,7 +61,10 @@ semgrep --config .semgrep.yml --quiet --severity ERROR --error . 2>&1
 semgrep --config .semgrep.yml --quiet --severity WARNING . 2>&1 | tail -5 || true
 
 echo "== Format Rust =="
-cargo fmt --manifest-path moteur/Cargo.toml -- --check 2>&1 || echo "-- ignoré : code non formaté (lancer 'cargo fmt' pour corriger)"
+if ! cargo fmt --manifest-path moteur/Cargo.toml -- --check 2>&1; then
+    echo "ERREUR : FORMAT REQUIS : lancer cargo fmt --manifest-path moteur/Cargo.toml puis recommencer" >&2
+    exit 1
+fi
 
 echo "== Tests d'intégration =="
 bash tests/integration.sh 2>&1

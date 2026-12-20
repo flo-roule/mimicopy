@@ -266,26 +266,35 @@ additionnels dans `moteur/src/operation.rs`.
 
 ### 3.3 — Rendre les contrôles sécurité et format bloquants
 
-**Effort : S.**
-
-**Problème actuel :** dans `tools/check.sh`, plusieurs contrôles ne bloquent pas :
-- `cargo audit` : `|| echo "-- ignoré"`
-- `cargo fmt --check` : `|| echo "-- ignoré"`
-- `pip-audit` : `|| echo "-- ignoré"`
-- `gitleaks` : `--exit-code 0`
+**Effort : S. Statut : terminé (revue à froid, OK + messages neutralisés).**
 
 **Critères d'acceptation :**
 
-- [ ] `cargo audit` bloque le pipeline si des vulnérabilités sont détectées (retrait du `||`).
-- [ ] `cargo fmt --check` bloque le pipeline si le code n'est pas formaté.
-- [ ] `gitleaks` utilise `--exit-code 1` (bloquant).
-- [ ] `pip-audit` bloque si un `requirements.txt` existe et des vulnérabilités sont trouvées.
-- [ ] Chaque échec affiche un message clair : « CORRECTION REQUISE : lancer `cargo fmt` »,
-      « Vulnerabilités détectées : voir détail ci-dessus », etc.
-- [ ] Le formatage de l'ancien code Rust est fait dans un commit dédié **avant** ce lot
-      (pour ne pas noyer les changements fonctionnels dans un reformatage massif).
+- [x] `cargo fmt` global sur tout le code Rust dans un **commit dédié préalable**
+      (formatage pur, vérifié : seules des différences de whitespace/ponctuation
+      neutre) ; `cargo fmt --check` passe ensuite.
+- [x] `cargo audit` bloque le pipeline si des vulnérabilités sont détectées.
+- [x] `cargo fmt --check` bloque avec message « FORMAT REQUIS : lancer cargo fmt… ».
+- [x] `gitleaks` en `--exit-code 1` (bloquant), capture sans pipe vers `head` (le pipe
+      masquait le code de retour sans `pipefail`) ; `--verbose` pour un détail
+      actionnable, tronqué à 30 lignes.
+- [x] `pip-audit` bloque si un `requirements.txt` existe (branche dormante : aucun
+      requirements.txt dans le dépôt).
+- [x] Preuves de blocage par sabotage sur copie jetable : format cassé, faux secret,
+      requirements.txt vulnérable, dépendance Rust vulnérable, finding semgrep ERROR
+      (bloquant) et WARNING (non bloquant, inchangé).
+- [x] Pipeline complet vert sur l'état final.
 
-**Fichiers :** `tools/check.sh`. Commit préalable : `cargo fmt` sur tout le code Rust.
+**Retouche post-revue (agent principal)** : messages d'échec neutralisés — un code non
+nul de cargo audit / gitleaks / pip-audit peut venir d'une erreur d'exécution (outil
+absent, hors ligne) et non de détections ; les messages disent désormais « échec de
+l'outil — détections ou erreur d'exécution ».
+
+**Points de vigilance documentés** : cargo audit / pip-audit / semgrep nécessitent le
+réseau (en CI hors-ligne, le pipeline échouera sur ces étapes — bloquer sur erreur
+d'outil est assumé) ; rustfmt : une seconde passe peut être nécessaire sur du code neuf.
+Hors lot signalé : `tests/integration.sh` code en dur `moteur/target/release/`
+(incompatible avec un `CARGO_TARGET_DIR` custom).
 
 ### 3.4 — Installation stricte et construction reproductible
 
@@ -347,5 +356,5 @@ Le lot 3.3 nécessite un `cargo fmt` préalable sur tout le code.
       formes combinées).
 - [ ] Lot 3.1 terminé, vérifié, revu à froid et commité.
 - [ ] Lot 3.2 terminé, vérifié, revu à froid et commité.
-- [ ] Lot 3.3 terminé, vérifié, revu à froid et commité.
+- [x] Lot 3.3 terminé, vérifié, revu à froid et commité (2 commits : fmt puis check.sh).
 - [ ] Lot 3.4 terminé, vérifié, revu à froid et commité.
