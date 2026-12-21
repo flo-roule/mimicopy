@@ -149,15 +149,25 @@ def charger_config():
 
 
 def enregistrer_config(cfg):
-    # Même motif .tmp + os.replace que ecrire_etat, mais appelé uniquement
-    # du fil UI (dialogues/preferences) : pas de concurrence aujourd'hui.
-    # Si un jour un appelant hors fil UI apparaît, réutiliser _VERROU_ETAT
-    # ou un verrou dédié (point signalé en revue du lot 9).
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    tmp = CONFIG + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CONFIG)
+    # Même motif .tmp + os.replace que ecrire_etat. Durcissement (suite du
+    # lot 9) : le corps est sérialisé par _VERROU_ETAT (défini plus bas,
+    # près de ecrire_etat) — sans lui, deux fils écriraient dans le MÊME
+    # CONFIG + ".tmp" (double troncature, écritures mélangées) et os.replace
+    # publierait un JSON corrompu. Analyse deadlock (lecture de tous les
+    # chemins d'appel) : les seuls appelants sont du fil UI (cs_app.py,
+    # dialogues/préférences, callbacks GTK) et ne tiennent aucun verrou ;
+    # ecrire_etat n'appelle jamais enregistrer_config (pas de réentrance) ;
+    # et pendant _VERROU_ETAT, ni ecrire_etat (courante()/en_attente() lisent
+    # sans File.verrou) ni ce corps (makedirs/open/replace) ne prennent
+    # d'autre verrou : _VERROU_ETAT reste une FEUILLE dans l'ordre des
+    # verrous, aucun deadlock possible. Les OSError ne sont pas avalées ici
+    # (contrairement à ecrire_etat) : comportement inchangé.
+    with _VERROU_ETAT:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = CONFIG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONFIG)
 
 
 # ---------------------------------------------------------------- formatage --

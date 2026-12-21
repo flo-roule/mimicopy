@@ -633,6 +633,210 @@ d'entrelacement. Exigence : ETAT toujours du JSON valide, aucun .tmp résiduel.
             self.N.ecrire_etat(self.N.File())  # ne doit pas lever
 
 
+class TestEnregistrerConfigConcurrence(unittest.TestCase):
+    """Durcissement — enregistrer_config() écrit config.json sous _VERROU_ETAT
+    (même verrou feuille que ecrire_etat, lot 9) : deux fils ne doivent jamais
+    être dans la section critique (open du .tmp → os.replace) en même temps.
+
+    CONFIG et CONFIG_DIR sont redirigés vers un répertoire temporaire : rien
+    n'est écrit sur le vrai système. Deux tests complémentaires (même démarche
+    que TestEcritureEtatConcurrence, lot 9) :
+
+    - test_section_critique_jamais_partagee_entre_fils : blanc-boîte
+      déterministe. Un « open » espion injecté dans le namespace de cs_noyau
+      fait un rendez-vous entre fils à l'entrée de la section critique (open
+      du .tmp). Sur le code SANS verrou, les deux fils, relâchés ensemble par
+      une barrière de départ, s'y retrouvent concurremment à coup sûr (rouge
+      déterministe) ; avec _VERROU_ETAT, chacun y entre seul (vert).
+    - test_config_relu_toujours_json_valide_sans_melange : boîte noire dont
+      la corruption sur code vulnérable est REPRODUCTIBLE dans la quasi-totalité
+      des runs (pas garantie à 100 % — la preuve rouge DÉTERMINISTE est portée
+      par le test blanc-boîte). Barrière APRÈS l'ouverture réelle (les deux
+      fils ont ouvert le MÊME .tmp avant toute écriture — revue à froid : une
+      barrière avant open_reel laissait des passes vacuous) + enveloppe de
+      fichier retardant la première écriture du fil B jusqu'à la clôture du
+      fil A : le contenu court de B recouvre alors le préfixe du contenu long
+      de A. Sur le code sans verrou, config.json relue est un MÉLANGE des deux
+      contenus (JSON invalide) et l'un des deux os.replace échoue (le .tmp a
+      été déplacé par l'autre fil) ; après correction, la relecture est un
+      JSON valide égal à l'un des contenus écrits, sans erreur ni .tmp résiduel.
+    """
+
+    def setUp(self):
+        import threading
+        from unittest import mock
+
+        import cs_noyau
+
+        self.N = cs_noyau
+        self._threading = threading
+        self._mock = mock
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for nom, valeur in (("CONFIG", os.path.join(self._tmp.name, "config.json")),
+                            ("CONFIG_DIR", self._tmp.name)):
+            p = mock.patch.object(cs_noyau, nom, valeur)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_section_critique_jamais_partagee_entre_fils(self):
+        """Blanc-boîte déterministe : deux fils ne doivent jamais se trouver
+        dans la section critique (open du .tmp → os.replace) en même temps.
+
+        Même mechanism que le test homonyme du lot 9 : l'open espion fait un
+        rendez-vous (barrière à 2 partis, timeout 2 s) ; s'il réussit, deux
+        fils étaient dans la section critique simultanément. Sans verrou les
+        deux fils s'y retrouvent à coup sûr (rouge déterministe) ; avec
+        _VERROU_ETAT le premier attend seul jusqu'au timeout (barrière cassée)
+        et le second trouve la barrière déjà cassée — vert.
+        """
+        open_reel = open  # builtin capturé avant injection
+        rendez_vous = self._threading.Barrier(2)
+        depart = self._threading.Barrier(2)
+        entrelacements = []
+
+        def open_espion(*args, **kwargs):
+            try:
+                rendez_vous.wait(timeout=2.0)
+                entrelacements.append(self._threading.current_thread().name)
+            except self._threading.BrokenBarrierError:
+                pass  # seul dans la section critique : sérialisation effective
+            return open_reel(*args, **kwargs)
+
+        def ecrire(cfg):
+            depart.wait(timeout=5)
+            try:
+                self.N.enregistrer_config(cfg)
+            except OSError:
+                # Sans verrou, les deux os.replace se disputent le même .tmp :
+                # le second échoue (FileNotFoundError) — symptôme attendu du
+                # rouge, pas un bruit de fond à faire échouer le test ici.
+                pass
+
+        with self._mock.patch.object(self.N, "open", open_espion, create=True):
+            fils = [self._threading.Thread(target=ecrire, args=({"marqueur": m},),
+                                           name=f"ecrivain-{m}")
+                    for m in ("A", "B")]
+            for f in fils:
+                f.start()
+            for f in fils:
+                f.join(timeout=15)
+
+        self.assertFalse(any(f.is_alive() for f in fils), "les fils écrivains doivent terminer")
+        self.assertEqual(entrelacements, [],
+                         "deux fils sont entrés dans la section critique en même temps "
+                         "(écriture .tmp + os.replace non sérialisées)")
+
+    def test_config_relu_toujours_json_valide_sans_melange(self):
+        """Boîte noire : config.json relue doit toujours être un JSON valide
+        égal à l'un des contenus écrits.
+
+        Sur le code sans verrou, la corruption est REPRODUCTIBLE dans la
+        quasi-totalité des runs (elle n'est pas garantie à 100 % : seul un fil
+        retardé de plus de 2 s entre la barrière de départ et l'ouverture
+        laisse à l'autre le temps de terminer seul — aléa résiduel négligeable).
+        L'entrelacement est forcé par construction : barrière APRÈS l'ouverture
+        réelle (les deux fils ont ouvert le même .tmp avant toute écriture) +
+        enveloppe retardant la 1re écriture de B jusqu'à la clôture de A → le
+        contenu court de B recouvre le préfixe du contenu long de A, et
+        config.json relue est un mélange illisible. La preuve rouge
+        DÉTERMINISTE est portée par le test blanc-boîte ci-dessus ; celui-ci
+        montre la corruption concrète (JSON mélangé) qui en résulte.
+        """
+        contenu_a = {"marqueur": "A", "remplissage": "A" * 3000}
+        contenu_b = {"marqueur": "B"}
+        open_reel = open
+        rendez_vous = self._threading.Barrier(2)
+        depart = self._threading.Barrier(2)
+        a_ouvert = self._threading.Event()
+        a_ferme = self._threading.Event()
+        exceptions = []
+
+        class FileEspion:
+            """Enveloppe de fichier : retarde la 1re écriture du fil B
+            jusqu'à la clôture du fil A (close = flush), qui libère l'événement."""
+
+            def __init__(self, reel, est_b):
+                self._reel = reel
+                self._est_b = est_b
+                self._premiere = True
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.close()
+                return False
+
+            def write(self, s):
+                if self._est_b and self._premiere:
+                    self._premiere = False
+                    if a_ouvert.is_set():
+                        # A a ouvert : sans verrou, A écrit son contenu long
+                        # puis clôture — on attend cette clôture pour recouvrir
+                        # son préfixe (corruption reproductible). Avec le verrou,
+                        # si B tient le verrou en premier, A n'a pas encore
+                        # ouvert (bloqué sur le verrou) : ne pas attendre.
+                        a_ferme.wait(timeout=5)
+                return self._reel.write(s)
+
+            def close(self):
+                self._reel.close()
+                if not self._est_b:
+                    a_ferme.set()
+
+        def open_espion(*args, **kwargs):
+            # Barrière APRÈS l'ouverture réelle : sans verrou, les deux fils
+            # ont réellement ouvert le MÊME .tmp (double troncature, deux
+            # descripteurs à offset 0) AVANT que l'un ait écrit. Revue à
+            # froid : une barrière AVANT open_reel ne synchronisait que
+            # l'arrivée au espion — le fil A pouvait terminer tout son cycle
+            # open→write→close→replace pendant que B se réveillait, puis B
+            # ouvrait un .tmp neuf et écrivait proprement (passe vacuous sur
+            # code vulnérable, ~15-20 % des runs observés). Avec _VERROU_ETAT,
+            # le premier attend seul jusqu'au timeout et le second trouve la
+            # barrière cassée.
+            est_b = self._threading.current_thread().name == "ecrivain-B"
+            if not est_b:
+                a_ouvert.set()  # A annonce son arrivée AVANT la barrière
+            reel = open_reel(*args, **kwargs)
+            try:
+                rendez_vous.wait(timeout=2.0)
+            except self._threading.BrokenBarrierError:
+                pass
+            return FileEspion(reel, est_b)
+
+        def ecrire(cfg):
+            depart.wait(timeout=5)
+            try:
+                self.N.enregistrer_config(cfg)
+            except OSError as e:
+                exceptions.append(f"{self._threading.current_thread().name} : {e!r}")
+
+        with self._mock.patch.object(self.N, "open", open_espion, create=True):
+            fils = [
+                self._threading.Thread(target=ecrire, args=(contenu_a,), name="ecrivain-A"),
+                self._threading.Thread(target=ecrire, args=(contenu_b,), name="ecrivain-B"),
+            ]
+            for f in fils:
+                f.start()
+            for f in fils:
+                f.join(timeout=15)
+
+        self.assertFalse(any(f.is_alive() for f in fils), "les fils écrivains doivent terminer")
+        with open(self.N.CONFIG, encoding="utf-8") as f:
+            try:
+                relu = json.load(f)
+            except ValueError as e:
+                self.fail("config.json relue = JSON invalide (mélange de deux "
+                          f"écritures concurrentes) : {e}")
+        self.assertIn(relu, (contenu_a, contenu_b),
+                      "config.json relue ne correspond à aucun des contenus écrits")
+        self.assertEqual(exceptions, [],
+                         "aucune erreur d'écriture ne doit survenir (course au os.replace)")
+        self.assertFalse(os.path.exists(self.N.CONFIG + ".tmp"), "aucun .tmp résiduel")
+
+
 class TestFormatsLignes(unittest.TestCase):
     """Lot 2.5 — tache_recopier_echecs et tache_reverifier écrivent du JSON Lines.
 
