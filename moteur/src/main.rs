@@ -58,7 +58,11 @@
 //!   --attente-reseau S      attente maximale d'une reconnexion (défaut : 600)
 //!
 //! Sortie : un événement JSON par ligne. Entrée : commandes « pause »,
-//! « reprendre », « annuler », « limite N », « conflit X », « miroir oui|non ».
+//! « reprendre », « annuler », « limite N », « conflit X », « miroir oui|non »,
+//! « backups restaurer|supprimer|ignorer » (lot 10 : sauvegardes orphelines
+//! `.mimicopy-backup-*` détectées après acquisition du verrou, question posée
+//! avant toute écriture ; fermeture/EOF/réponse invalide = ignorer, cette
+//! question n'annule jamais l'opération).
 //!
 //! Verrou interprocessus (flock(2), sans dépendance) : « copier » et
 //! « deplacer » prennent un verrou exclusif sur la destination, « verifier »

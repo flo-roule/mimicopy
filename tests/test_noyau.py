@@ -821,5 +821,205 @@ class TestEtatsEchec(unittest.TestCase):
         self.assertEqual({x["etat"] for x in t.echecs}, {"modifie", "sans_empreinte"})
 
 
+class TestBackupsOrphelins(unittest.TestCase):
+    """Lot 10 — sauvegardes orphelines `.mimicopy-backup-*` (v2, revue 10).
+
+    Côté Python : la fonction de décision pure `actions_backups` (quelles
+    actions l'interface propose, avec les compteurs EXHAUSTIFS du moteur pour
+    les libellés — revue 10, F) et le transport de la question « backups »
+    dans Tache (mécanisme question/repondre existant, réutilisé tel quel).
+
+    Sémantique des entrées (moteur v2) : « absente » = destination absente
+    (restaurable) ; « supprimable » = destination présente en fichier
+    régulier (seule supprimable — revue 10, A) ; toute autre entrée
+    (destination dossier/lien, état inconnu) est PROTÉGÉE, dans aucune liste.
+    """
+
+    def setUp(self):
+        import cs_noyau
+
+        self.N = cs_noyau
+
+    def question(self, entrees, **compteurs):
+        q = {"t": "question", "q": "backups", "liste": entrees}
+        q.update(compteurs)
+        if "n" not in q:
+            q["n"] = len(entrees)
+        return q
+
+    def entree(self, destination, absente=None, supprimable=None):
+        e = {"backup": f".{destination}.mimicopy-backup-1-2-3", "destination": destination}
+        if absente is not None:
+            e["absente"] = absente
+        if supprimable is not None:
+            e["supprimable"] = supprimable
+        return e
+
+    # -- fonction de décision pure ------------------------------------------
+
+    def test_liste_mixte_separe_restaurables_et_supprimables(self):
+        q = self.question([
+            self.entree("a", absente=True, supprimable=False),
+            self.entree("b", absente=False, supprimable=True),
+        ])
+        actions = self.N.actions_backups(q)
+        self.assertEqual([e["destination"] for e in actions["restaurer"]], ["a"])
+        self.assertEqual([e["destination"] for e in actions["supprimer"]], ["b"])
+        self.assertEqual(actions["total"], 2)
+        self.assertEqual(actions["n_restaurer"], 2 - 1)  # repli : len(liste)
+        self.assertEqual(actions["n_supprimer"], 1)
+        self.assertEqual(actions["n_protegees"], 0)
+
+    def test_toutes_absentes_aucune_suppression_proposee(self):
+        q = self.question([self.entree("a", absente=True, supprimable=False)])
+        actions = self.N.actions_backups(q)
+        self.assertEqual(len(actions["restaurer"]), 1)
+        self.assertEqual(actions["supprimer"], [])
+        self.assertEqual(actions["n_supprimer"], 0)
+
+    def test_toutes_supprimables_aucune_restauration_proposee(self):
+        q = self.question([self.entree("a", absente=False, supprimable=True)])
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["restaurer"], [])
+        self.assertEqual(len(actions["supprimer"]), 1)
+        self.assertEqual(actions["n_restaurer"], 0)
+
+    def test_destination_non_fichier_est_protegee(self):
+        """Revue 10 (A) : destination dossier/lien → ni restaurable ni
+        supprimable, comptée dans « protégées »."""
+        q = self.question([
+            self.entree("dos", absente=False, supprimable=False),
+            self.entree("lien", absente=False, supprimable=False),
+        ], n=2, n_absentes=0, n_presentes=0)
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["restaurer"], [])
+        self.assertEqual(actions["supprimer"], [])
+        self.assertEqual(actions["n_restaurer"], 0)
+        self.assertEqual(actions["n_supprimer"], 0)
+        self.assertEqual(actions["n_protegees"], 2)
+
+    def test_entree_sans_etat_exploitable_est_protegee(self):
+        """Garde-fou conservé : dans le doute, une entrée n'est dans AUCUNE
+        liste d'action."""
+        q = self.question([
+            self.entree("a"),  # sans « absente » ni « supprimable »
+            self.entree("b", absente="oui", supprimable=1),
+            "pas un dict",
+        ])
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["restaurer"], [])
+        self.assertEqual(actions["supprimer"], [])
+
+    def test_question_sans_liste_ne_leve_pas(self):
+        actions = self.N.actions_backups({"t": "question", "q": "backups"})
+        self.assertEqual(actions["restaurer"], [])
+        self.assertEqual(actions["supprimer"], [])
+        self.assertEqual(actions["total"], 0)
+        self.assertEqual(actions["n_restaurer"], 0)
+        self.assertEqual(actions["n_supprimer"], 0)
+
+    def test_compteurs_exhaustifs_utilises_meme_si_liste_tronquee(self):
+        """Revue 10 (F) : 150 backups, liste tronquée — les libellés des
+        boutons utilisent les compteurs exhaustifs n_absentes/n_presentes."""
+        q = self.question([
+            self.entree("a", absente=True, supprimable=False),
+            self.entree("b", absente=False, supprimable=True),
+        ], n=150, n_absentes=120, n_presentes=30)
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["total"], 150)
+        self.assertEqual(actions["n_restaurer"], 120)
+        self.assertEqual(actions["n_supprimer"], 30)
+        self.assertEqual(actions["n_protegees"], 0)
+        self.assertEqual(len(actions["restaurer"]), 1)  # liste tronquée
+        self.assertEqual(len(actions["supprimer"]), 1)
+
+    def test_compteurs_exhaustifs_avec_protegees(self):
+        q = self.question([
+            self.entree("a", absente=True, supprimable=False),
+        ], n=10, n_absentes=4, n_presentes=3)
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["n_protegees"], 3)
+
+    def test_compteur_incoherent_retombe_sur_la_liste(self):
+        """Compteur inférieur au nombre d'entrées correspondantes de la
+        liste (ou booléen, ou négatif) : incohérent → repli sur la liste."""
+        q = self.question([
+            self.entree("a", absente=True, supprimable=False),
+            self.entree("b", absente=True, supprimable=False),
+        ], n_absentes=1)  # < 2 restaurables dans la liste : incohérent
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["n_restaurer"], 2)
+        q2 = self.question([self.entree("a", absente=True, supprimable=False)],
+                           n_absentes=True)  # booléen : invalide
+        self.assertEqual(self.N.actions_backups(q2)["n_restaurer"], 1)
+        q3 = self.question([self.entree("a", absente=False, supprimable=True)],
+                           n_presentes=-5)  # négatif : invalide
+        self.assertEqual(self.N.actions_backups(q3)["n_supprimer"], 1)
+
+    def test_total_incoherent_retombe_sur_la_liste(self):
+        q = self.question([self.entree("a", absente=True, supprimable=False)], n=True)
+        actions = self.N.actions_backups(q)
+        self.assertEqual(actions["total"], 1)
+
+    # -- transport question / repondre dans Tache ----------------------------
+
+    def test_la_question_backups_est_transportee(self):
+        t = self.N.Tache("copier", ["/src/a"], "/dst")
+        self.assertIsNone(t.question)
+        q = self.question([self.entree("a", absente=True, supprimable=False)])
+        t._evenement(q)
+        self.assertIs(t.question, q)
+
+    def test_repondre_envoie_la_ligne_backups_au_moteur(self):
+        import io
+
+        class ProcFactice:
+            def __init__(self):
+                self.stdin = io.StringIO()
+
+            def poll(self):
+                return None
+
+        t = self.N.Tache("copier", ["/src/a"], "/dst")
+        t.proc = ProcFactice()
+        t._evenement(self.question([]))
+        t.repondre("backups", "restaurer")
+        self.assertIsNone(t.question)
+        self.assertEqual(t.proc.stdin.getvalue(), "backups restaurer\n")
+
+    def test_repondre_supprimer_et_ignorer(self):
+        import io
+
+        class ProcFactice:
+            def __init__(self):
+                self.stdin = io.StringIO()
+
+            def poll(self):
+                return None
+
+        for reponse in ("supprimer", "ignorer"):
+            t = self.N.Tache("copier", ["/src/a"], "/dst")
+            t.proc = ProcFactice()
+            t.repondre("backups", reponse)
+            self.assertEqual(t.proc.stdin.getvalue(), f"backups {reponse}\n")
+
+    # -- libellés de la confirmation de suppression (revue 10b, M4) -----------
+
+    def test_libelles_confirmation_suppression_contiennent_le_compte_exhaustif(self):
+        """M4 : les libellés du dialogue de confirmation sont calculés en
+        fonction pure à partir du compte EXHAUSTIF (pas la liste tronquée)."""
+        for n in (1, 28, 150):
+            libelles = self.N.libelles_confirmation_suppression(n)
+            self.assertIn(str(n), libelles["titre"])
+            self.assertIn(str(n), libelles["bouton_confirmer"])
+            self.assertEqual(libelles["bouton_annuler"], "Annuler")
+
+    def test_libelles_confirmation_suppression_forme_exacte(self):
+        libelles = self.N.libelles_confirmation_suppression(28)
+        self.assertEqual(libelles["titre"], "Supprimer définitivement 28 sauvegarde(s) ?")
+        self.assertEqual(libelles["bouton_confirmer"], "Supprimer 28 sauvegarde(s)")
+        self.assertEqual(libelles["bouton_annuler"], "Annuler")
+
+
 if __name__ == "__main__":
     unittest.main()

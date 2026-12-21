@@ -466,6 +466,8 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
                 DialogueConflits(self, t, t.question).present()
             elif t.question["q"] == "miroir":
                 DialogueMiroir(self, t, t.question).present()
+            elif t.question["q"] == "backups":
+                DialogueBackups(self, t, t.question).present()
         return True
 
     def terminer(self, t):
@@ -660,6 +662,168 @@ class DialogueMiroir(Gtk.Window):
         if not self.repondu:
             self.repondu = True
             self.tache.repondre("miroir", r)
+        self.destroy()
+
+
+class DialogueBackups(Gtk.Window):
+    """Lot 10 — sauvegardes orphelines `.mimicopy-backup-*` dans la destination.
+
+    Rend impossible une action destructive ambiguë : chaque bouton indique
+    combien de fichiers seront touchés (compteurs EXHAUSTIFS du moteur,
+    pas la liste tronquée à 100 entrées — revue 10, F), le texte dit
+    lesquels sont protégés, « Ignorer » est l'action suggérée et par défaut,
+    et fermer la fenêtre (croix, Échap) équivaut à « Ignorer » — cette
+    question n'annule jamais l'opération. Le clic sur « Supprimer » n'envoie
+    RIEN au moteur : il ouvre un dialogue de confirmation séparé
+    (DialogueConfirmationSuppression, revue 10, F). Les règles de sécurité
+    sont appliquées par le moteur ; l'interface ne fait que les refléter
+    (N.actions_backups).
+    """
+
+    def __init__(self, parent, tache, q):
+        super().__init__(title="Sauvegardes orphelines", transient_for=parent, modal=True)
+        self.tache = tache
+        self.set_default_size(620, -1)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
+        self.set_child(b)
+        actions = N.actions_backups(q)
+        total = actions["total"]
+        n_restaurer = actions["n_restaurer"]    # exhaustif (n_absentes)
+        n_supprimer = actions["n_supprimer"]    # exhaustif (n_presentes)
+        n_protegees = actions["n_protegees"]
+        b.append(lbl(f"{total} sauvegarde(s) orpheline(s) .mimicopy-backup-* "
+                     "trouvée(s) dans la destination.", "heading", wrap=True))
+        b.append(lbl("Ces fichiers restent d'une opération interrompue : ils contiennent "
+                     "peut-être la seule copie d'un original.", wrap=True))
+        sw = Gtk.ScrolledWindow(vexpand=True)
+        lb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for e in (q.get("liste") or []):
+            if not isinstance(e, dict):
+                continue
+            r = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            r.append(lbl(e.get("backup", "?"), ellipsize=Pango.EllipsizeMode.MIDDLE))
+            if e.get("absente") is True:
+                etat, classe = "destination absente : restaurable", "cs-attente"
+            elif e.get("supprimable") is True:
+                etat, classe = "destination présente (fichier) : supprimable", "dim-label"
+            else:
+                etat, classe = "protégée (destination non fichier ou état inconnu)", "dim-label"
+            r.append(lbl(f"→ {e.get('destination', '?')} — {etat} "
+                         f"({N.fmt_taille(e.get('taille'))}, {N.fmt_date(e.get('date'))})",
+                         f"caption {classe}", ellipsize=Pango.EllipsizeMode.MIDDLE))
+            lb.append(r)
+        if total > len(q.get("liste") or []):
+            lb.append(lbl(f"… et {total - len(q.get('liste') or [])} autre(s)", "dim-label"))
+        sw.set_child(lb)
+        b.append(sw)
+        # Ce que chaque action fera — et ne fera pas (compteurs exhaustifs).
+        if n_restaurer:
+            b.append(lbl(f"« Restaurer » installe {n_restaurer} sauvegarde(s) vers sa "
+                         "destination, uniquement si celle-ci est absente : aucun fichier "
+                         "existant n'est écrasé.", "dim-label", wrap=True))
+        if n_supprimer:
+            b.append(lbl(f"« Supprimer » (confirmation demandée) ne supprime que les "
+                         f"{n_supprimer} sauvegarde(s) dont la destination existe en fichier "
+                         "régulier. Celles dont la destination est absente (seule copie de "
+                         "l'original) ou non fichier (dossier, lien…) sont conservées, même en "
+                         "cas de suppression.", "dim-label", wrap=True))
+        if n_protegees:
+            b.append(lbl(f"{n_protegees} sauvegarde(s) protégée(s) (destination non fichier) "
+                         "ne seront touchées par aucune action.", "dim-label", wrap=True))
+        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        ignorer = Gtk.Button(label="Ignorer")
+        ignorer.add_css_class("suggested-action")
+        ignorer.connect("clicked", lambda *_: self.repondre("ignorer"))
+        bb.append(ignorer)
+        if n_restaurer:
+            restaurer = Gtk.Button(label=f"Restaurer {n_restaurer} original(aux) absent(s)")
+            restaurer.connect("clicked", lambda *_: self.repondre("restaurer"))
+            bb.append(restaurer)
+        if n_supprimer:
+            supprimer = Gtk.Button(label=f"Supprimer {n_supprimer} sauvegarde(s)…")
+            supprimer.add_css_class("destructive-action")
+            # Revue 10 (F) : le clic n'envoie rien — il ouvre la confirmation.
+            supprimer.connect("clicked", lambda *_: self.confirmer_suppression(n_supprimer))
+            bb.append(supprimer)
+        b.append(bb)
+        self.set_default_widget(ignorer)
+        self.repondu = False
+        self.connect("close-request", lambda *_: (self.repondre("ignorer"), False)[1])
+        # Échap = ignorer (fermer_sur_echap détruirait sans répondre : le
+        # moteur attendrait indéfiniment sa réponse).
+        def touche(_c, key, _code, _state):
+            if key == Gdk.KEY_Escape:
+                self.repondre("ignorer")
+                return True
+            return False
+        cle = Gtk.EventControllerKey()
+        cle.connect("key-pressed", touche)
+        self.add_controller(cle)
+
+    def confirmer_suppression(self, n_supprimer):
+        """Revue 10 (F) : ouvre le dialogue de confirmation séparé ; seule sa
+        confirmation enverra « backups supprimer » au moteur."""
+        DialogueConfirmationSuppression(self, n_supprimer).present()
+
+    def repondre(self, r):
+        if not self.repondu:
+            self.repondu = True
+            self.tache.repondre("backups", r)
+        self.destroy()
+
+
+class DialogueConfirmationSuppression(Gtk.Window):
+    """Lot 10 (revue 10, F) — confirmation séparée avant toute suppression.
+
+    Le clic sur « Supprimer » du DialogueBackups n'envoie rien au moteur :
+    seule la confirmation de CE dialogue envoie « backups supprimer ».
+    Libellé avec le compte EXHAUSTIF (pas la liste tronquée). Bouton par
+    défaut = Annuler (suggested-action) ; Échap/fermeture = annuler (retour
+    au dialogue principal, aucune réponse envoyée — le moteur attend toujours
+    sa réponse à la question « backups »).
+    """
+
+    def __init__(self, parent, n_supprimer):
+        super().__init__(title="Confirmer la suppression", transient_for=parent, modal=True)
+        self.parent_dialogue = parent
+        self.set_default_size(480, -1)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
+        self.set_child(b)
+        # Libellés calculés en fonction pure (N.libelles_confirmation_suppression,
+        # revue 10b M4) — testés sans GTK dans tests/test_noyau.py.
+        libelles = N.libelles_confirmation_suppression(n_supprimer)
+        b.append(lbl(libelles["titre"], "heading", wrap=True))
+        b.append(lbl("Cette action est IRRÉVERSIBLE. Seules les sauvegardes dont la "
+                     "destination existe en fichier régulier seront supprimées ; celles dont "
+                     "la destination est absente (seule copie de l'original) ou non fichier "
+                     "(dossier, lien…) sont conservées par le moteur, quoi qu'il arrive.",
+                     wrap=True))
+        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        annuler = Gtk.Button(label=libelles["bouton_annuler"])
+        annuler.add_css_class("suggested-action")
+        annuler.connect("clicked", lambda *_: self.destroy())
+        bb.append(annuler)
+        confirmer = Gtk.Button(label=libelles["bouton_confirmer"])
+        confirmer.add_css_class("destructive-action")
+        confirmer.connect("clicked", self.confirmer)
+        bb.append(confirmer)
+        b.append(bb)
+        self.set_default_widget(annuler)
+        self.connect("close-request", lambda *_: (self.destroy(), False)[1])
+
+        def touche(_c, key, _code, _state):
+            if key == Gdk.KEY_Escape:
+                self.destroy()
+                return True
+            return False
+        cle = Gtk.EventControllerKey()
+        cle.connect("key-pressed", touche)
+        self.add_controller(cle)
+
+    def confirmer(self, _b):
+        # Passe par le dialogue parent : sa garde « repondu » empêche toute
+        # double réponse si le dialogue principal a déjà été fermé entre-temps.
+        self.parent_dialogue.repondre("supprimer")
         self.destroy()
 
 

@@ -400,6 +400,94 @@ def titre_operation(d):
 
 # ------------------------------------------------------------------ tâches --
 
+def _compteur_exhaustif(question, cle, liste):
+    """Compteur exhaustif annoncé par le moteur pour la question « backups ».
+
+    La liste de l'événement est tronquée à 100 entrées (revue 10, F) : les
+    compteurs « n », « n_absentes », « n_presentes » sont exhaustifs et
+    pilotent les libellés des boutons. Repli sur la longueur de la liste si
+    le compteur est absent, invalide (booléen, non entier, négatif) ou
+    incohérent (inférieur au nombre d'entrées correspondantes dans la liste).
+    """
+    v = question.get(cle)
+    if isinstance(v, bool) or not isinstance(v, int) or v < len(liste):
+        return len(liste)
+    return v
+
+
+def actions_backups(question):
+    """Lot 10 — décisions proposées pour la question « backups » (pure, sans GTK).
+
+    À partir de l'événement « question » q="backups" émis par le moteur
+    (sauvegardes orphelines `.mimicopy-backup-*` détectées dans la destination,
+    verrou acquis), sépare les entrées de la liste (tronquée à 100) selon
+    l'état de leur destination :
+    - « restaurer » : « absente » vrai — destination absente, le moteur
+      installera le backup vers elle (hard_link atomique), sans jamais
+      écraser une destination existante ;
+    - « supprimer » : « supprimable » vrai — destination présente en FICHIER
+      RÉGULIER, les SEULES supprimables (revue 10, A : destination dossier,
+      lien symbolique valide ou cassé, état inconnu → protégée).
+    Les règles de sécurité sont celles du moteur ; cette fonction ne fait que
+    refléter l'événement pour l'interface (libellés et boutons de
+    DialogueBackups). Une entrée sans état exploitable (clés absentes ou non
+    booléennes, entrée non dict) n'est dans AUCUNE liste : dans le doute,
+    elle est protégée (garde-fou conservé).
+
+    Retourne un dict :
+    - « restaurer » / « supprimer » : les entrées de la liste (tronquée) ;
+    - « total », « n_restaurer », « n_supprimer » : les compteurs EXHAUSTIFS
+      du moteur (« n », « n_absentes », « n_presentes ») — ce sont eux qui
+      pilotent les libellés des boutons, pas la liste tronquée (revue 10, F).
+      Sémantique (revue 10b, M2, inchangée) : « n_absentes » = restaurables
+      (destination absente), « n_presentes » = SUPPRIMABLES (destination
+      présente en fichier régulier) — le nom est conservé mais le sens est
+      celui-ci partout (moteur, app, documentation) ;
+    - « n_protegees » : total - n_restaurer - n_supprimer (destination non
+      fichier ou état indéterminé), borné à >= 0.
+    """
+    entrees = question.get("liste") or []
+    restaurer, supprimer = [], []
+    for e in entrees:
+        if not isinstance(e, dict):
+            continue
+        if e.get("absente") is True:
+            restaurer.append(e)
+        elif e.get("supprimable") is True:
+            supprimer.append(e)
+        # sinon (destination non fichier — dossier, lien… — ou état inconnu) :
+        # protégée, dans AUCUNE liste d'action
+    total = _compteur_exhaustif(question, "n", entrees)
+    n_restaurer = _compteur_exhaustif(question, "n_absentes", restaurer)
+    n_supprimer = _compteur_exhaustif(question, "n_presentes", supprimer)
+    return {
+        "restaurer": restaurer,
+        "supprimer": supprimer,
+        "total": total,
+        "n_restaurer": n_restaurer,
+        "n_supprimer": n_supprimer,
+        "n_protegees": max(total - n_restaurer - n_supprimer, 0),
+    }
+
+
+def libelles_confirmation_suppression(n):
+    """Lot 10 (revue 10b, M4) — libellés du dialogue de confirmation de
+    suppression des backups, calculés en fonction PURE (testables sans GTK).
+
+    `n` est le compte EXHAUSTIF des sauvegardes supprimables annoncé par le
+    moteur (« n_presentes » de la question « backups »), pas la liste
+    tronquée. Le dialogue (cs_app.DialogueConfirmationSuppression) ne fait
+    qu'afficher ces libellés ; le flux GTK lui-même (défaut Annuler, Échap,
+    confirmation) est vérifié par smoke test manuel sur display réel,
+    non automatisé.
+    """
+    return {
+        "titre": f"Supprimer définitivement {n} sauvegarde(s) ?",
+        "bouton_confirmer": f"Supprimer {n} sauvegarde(s)",
+        "bouton_annuler": "Annuler",
+    }
+
+
 class Tache:
     """Une opération de la file d'attente, pilotant un processus moteur."""
 

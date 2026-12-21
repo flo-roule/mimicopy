@@ -211,6 +211,42 @@ blanc-boîte. Tests : `tests/test_noyau.py`
 concurrence relancée 5×, ruff et `tools/check.sh` complet verts. Détail,
 analyse des appels et journal : `plan-lot9-etat-concurrent.md`.
 
+## Lot 10 — Sauvegardes orphelines `.mimicopy-backup-*` : détection + question
+
+**Statut : terminé, vérifié, revu à froid et commité** (revue 10 bloquante
+puis revue 10b saine, delta M1/M3/M4 validé GO par revue10b). Effort : L. Détail, critères, arbitrages et limites
+résiduelles : `plan-lot10-backups-orphelins.md`. Après un arrêt brutal, un
+backup `.<nom>.mimicopy-backup-<pid>-<epoch>-<n>` peut rester dans la
+destination alors que l'original est invisible. Choix validé : détection +
+question dans l'app. Côté moteur (`operation.rs`) : scan du **premier
+niveau** de la destination APRÈS l'acquisition du verrou exclusif (lot 4) et
+AVANT toute écriture — **uniquement si le verrou est acquis** (revue 10,
+bloquant B) ; question `q="backups"` (liste tronquée à 100 avec champs
+`absente`/`supprimable`, compteurs exhaustifs `n`/`n_absentes`/`n_presentes`
+— sémantique M2 : `n_presentes` = supprimables fichier régulier) via
+`etat.demander(..., "backups", "ignorer")`. Parsing sur **octets** (OsStr,
+revue 10, G), suffixe à la dernière occurrence du marqueur + **epoch >=
+1_000_000_000** (revue 10, E). Restauration = **atomique** par `hard_link` +
+`remove_file` (revue 10, C : EEXIST = refus propre, jamais d'écrasement),
+avec **re-vérification que le backup est toujours un fichier régulier juste
+avant l'acte** (revue 10b, M1 : lien symbolique planté pendant la
+délibération) ; tout échec de l'acte autre que EEXIST → **remarque +
+code 0**, backup conservé, re-détecté au run suivant (revue 10b, M3,
+arbitrage « remarque + poursuivre », « acte ≤ consentement »). Suppression =
+uniquement les backups dont la destination est un **fichier régulier**,
+re-vérifié au moment de supprimer (revue 10, bloquant A) ; limites
+résiduelles TOCTOU documentées (D et M1). Côté app :
+`cs_noyau.actions_backups` (fonction pure, compteurs exhaustifs pour les
+libellés — revue 10, F), `cs_noyau.libelles_confirmation_suppression`
+(revue 10b, M4), `DialogueBackups` + **dialogue de confirmation séparé**
+avant suppression (défaut = Annuler, Échap/fermeture = annuler, seule la
+confirmation envoie « backups supprimer » — flux GTK vérifié par smoke test
+manuel sur display réel uniquement, non automatisé). Tests :
+`moteur/tests/backups_orphelins.rs` (24 tests ; régressions A, B, E, G
+rouges prouvées sur le binaire v1, M1/M3 sur le binaire v2, via
+`MIMICOPY_MOTEUR_TEST`), `tests/test_noyau.py` (`TestBackupsOrphelins`).
+README mis à jour.
+
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
@@ -222,3 +258,4 @@ analyse des appels et journal : `plan-lot9-etat-concurrent.md`.
 - [ ] Lot 7 terminé, vérifié et revu à froid.
 - [ ] Lot 8 terminé, vérifié et revu à froid.
 - [ ] Lot 9 terminé, vérifié et revu à froid.
+- [x] Lot 10 terminé, vérifié, revu à froid et commité.

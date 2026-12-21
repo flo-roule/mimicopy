@@ -85,7 +85,25 @@ ses fichiers : la revérification passe par l'historique.
 - La copie vers un dossier cloud (pCloud…) est vérifiée sur la copie locale du client,
   pas sur le serveur.
 - Après un arrêt brutal, une sauvegarde `.mimicopy-backup-*` peut rester dans le dossier.
-  Elle contient l'ancienne version ; sa restauration ou sa suppression reste manuelle.
+  À l'opération suivante sur ce dossier, une fois le verrou acquis et avant toute
+  écriture, le moteur les détecte et l'application demande quoi en faire :
+  **restaurer** les originaux absents (installation atomique par lien physique de la
+  sauvegarde vers sa destination, uniquement si celle-ci est absente et si la
+  sauvegarde est toujours un fichier régulier au moment de l'acte — jamais
+  d'écrasement d'un fichier existant, y compris réapparu entre-temps),
+  **supprimer** les sauvegardes dont la destination existe **en fichier régulier**
+  (après une confirmation séparée) — jamais celles dont elle est absente, dossier,
+  lien ou état indéterminé, qui peuvent être la seule copie de l'original — ou
+  **ignorer** (choix par défaut ; fermer la question = ignorer, cela n'annule jamais
+  l'opération). Un backup non restauré ou non supprimé est conservé et vous sera
+  re-proposé au run suivant. Limites : la détection ne couvre que le **premier
+  niveau** du dossier (pas de récursion) et est **sautée si le verrou n'a pas pu
+  être acquis** ; le mode « vérifier » n'est pas concerné ; un fichier créé à la
+  main dont le nom épouse exactement le motif (avec une date epoch plausible) est
+  indistinguable d'une vraie sauvegarde ; sur un système de fichiers sans liens
+  physiques (exFAT…), la restauration est abandonnée avec une remarque explicite
+  (backup conservé, opération poursuivie) plutôt que de dégrader en renommage non
+  atomique.
 - Deux moteurs se coordonnent désormais par un **verrou par destination** (flock) :
   deux copies vers le même dossier ne s'exécutent pas en même temps — la seconde
   attend, avec un affichage dédié dans l'interface — et une vérification attend la

@@ -172,7 +172,9 @@ impl Etat {
                         let _ = tx.send("annuler".into());
                     }
                     "limite" => etat.changer_limite(arg.parse().unwrap_or(0)),
-                    "conflit" | "miroir" => {
+                    "conflit" | "miroir" | "backups" => {
+                        // « backups » : réponse à la question des sauvegardes
+                        // orphelines (lot 10) — restaurer|supprimer|ignorer.
                         let _ = tx.send(format!("{} {}", cmd, arg));
                     }
                     _ => {}

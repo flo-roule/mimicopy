@@ -6,9 +6,10 @@ use crate::json::{self, Obj};
 use crate::systeme::{self, Genre, Stockage};
 use crate::verrou::{self, Acquisition};
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::*};
@@ -1499,6 +1500,388 @@ impl Ctx {
     }
 }
 
+// ------------------------------------------------- sauvegardes orphelines --
+//
+// Lot 10 : après un arrêt brutal, un fichier `.<nom>.mimicopy-backup-<pid>-<epoch>-<n>`
+// (cf. Ctx::chemin_sauvegarde) peut rester dans la destination alors que
+// l'original est invisible. Grâce au verrou exclusif du lot 4, à l'acquisition
+// aucun autre moteur ne travaille sur le dossier : les backups trouvés sont
+// orphelins. La détection a lieu APRÈS l'acquisition du verrou et AVANT toute
+// écriture ; la question « backups » attend la réponse sans tenir de fichier
+// ouvert. Règles de sécurité non négociables
+// (docs/plan-lot10-backups-orphelins.md), corrigées par la revue 10 :
+// - le scan n'a lieu QUE si le verrou est acquis (bloquant B) : en fail-open,
+//   sans coordination, un backup visible peut être ACTIF (autre moteur) —
+//   on ne touche à rien ;
+// - jamais d'écrasement d'une destination existante : restauration atomique
+//   par hard_link (bloquant C), EEXIST = refus propre, sans fenêtre de course ;
+// - jamais de suppression d'un backup dont la destination n'est pas un
+//   FICHIER RÉGULIER confirmé (bloquant A) : absente, dossier, lien
+//   symbolique (valide ou cassé), état indéterminable = CONSERVÉ ;
+// - cette question ne doit JAMAIS annuler l'opération (ignorer/fermeture/EOF/
+//   réponse invalide = rien faire).
+
+/// Marqueur d'un backup dans son nom : `.<dest>.mimicopy-backup-<pid>-<epoch>-<n>`.
+const MARQUEUR_BACKUP: &[u8] = b".mimicopy-backup-";
+
+/// Epoch minimal plausible (revue 10, E) : tous les vrais backups Mimicopy
+/// ont un epoch >= 1_000_000_000 (2001-09-09) ; un suffixe « date » (ex.
+/// `.config.mimicopy-backup-2024-01-15`) donne un epoch minuscule et n'est
+/// PAS un backup.
+const EPOCH_MIN: u64 = 1_000_000_000;
+
+/// Déduit le nom de la destination d'un nom de backup, ou None si le nom ne
+/// correspond pas EXACTEMENT au motif (point initial, destination non vide,
+/// suffixe = trois nombres dont l'epoch — le 2e — est >= EPOCH_MIN).
+///
+/// Revue 10 (G) : le parsing se fait sur les OCTETS (OsStr), pas sur
+/// to_string_lossy — un nom de destination non-UTF8 est préservé octet par
+/// octet (l'affichage JSON reste en to_string_lossy, sans effet sur l'acte).
+/// Robustesse : le suffixe est cherché à la DERNIÈRE occurrence du marqueur
+/// — un nom contenant lui-même `.mimicopy-backup-` est résolu correctement
+/// (`.rapport.mimicopy-backup-2023.mimicopy-backup-1-2-3` donne
+/// `rapport.mimicopy-backup-2023`). Limite assumée et documentée : un
+/// fichier créé à la main dont le nom entier épouse le motif (avec epoch
+/// plausible) est indistinguable d'un vrai backup et sera traité comme tel.
+fn analyser_nom_sauvegarde(nom: &OsStr) -> Option<OsString> {
+    let reste = nom.as_bytes().strip_prefix(b".")?;
+    let i = reste
+        .windows(MARQUEUR_BACKUP.len())
+        .rposition(|w| w == MARQUEUR_BACKUP)?;
+    let (destination, suffixe) = reste.split_at(i);
+    let suffixe = &suffixe[MARQUEUR_BACKUP.len()..];
+    let numeros: Vec<&[u8]> = suffixe.split(|b| *b == b'-').collect();
+    if numeros.len() != 3
+        || destination.is_empty()
+        || numeros
+            .iter()
+            .any(|p| p.is_empty() || !p.iter().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    // Garde-fou epoch (revue 10, E) : le 2e nombre du suffixe est l'epoch.
+    let epoch = std::str::from_utf8(numeros[1]).ok()?.parse::<u64>().ok()?;
+    if epoch < EPOCH_MIN {
+        return None;
+    }
+    Some(OsString::from_vec(destination.to_vec()))
+}
+
+/// Un backup orphelin trouvé au premier niveau de la destination.
+struct BackupOrphelin {
+    sauvegarde: PathBuf,
+    destination: PathBuf,
+    /// Destination absente (NotFound franc) au scan : restaurable.
+    dest_absente: bool,
+    /// Destination présente en FICHIER RÉGULIER au scan : supprimable
+    /// (revue 10, bloquant A — dossier, lien symbolique valide ou cassé,
+    /// tout autre objet : ni restaurable ni supprimable, protégé).
+    dest_fichier: bool,
+    taille: u64,
+    date: u64,
+}
+
+/// Scanne le PREMIER NIVEAU de la destination (pas de récursion — limite
+/// documentée) pour les backups orphelins. Ne retient que les fichiers
+/// réguliers correspondant exactement au motif : ni dossier, ni lien
+/// symbolique. Une destination dont l'état est indéterminable (erreur autre
+/// que NotFound) écarte l'entrée avec remarque : dans le doute, on conserve.
+///
+/// Revue 10 (bloquant B) : appelé UNIQUEMENT si le verrou exclusif a été
+/// acquis — en fail-open, un backup visible peut être actif (autre moteur)
+/// et on ne touche à rien.
+fn scanner_backups_orphelins(etat: &Etat, dest: &Path) -> Vec<BackupOrphelin> {
+    let mut trouves = Vec::new();
+    let entrees = match fs::read_dir(dest) {
+        Ok(r) => r,
+        Err(x) => {
+            etat.remarque(format!(
+                "Sauvegardes orphelines non recherchées, destination illisible {} : {}",
+                dest.display(),
+                message_io(&x)
+            ));
+            return trouves;
+        }
+    };
+    for entree in entrees.flatten() {
+        let nom = entree.file_name();
+        let Some(nom_destination) = analyser_nom_sauvegarde(&nom) else {
+            continue;
+        };
+        let chemin = entree.path();
+        let Ok(meta) = fs::symlink_metadata(&chemin) else {
+            continue;
+        };
+        if !meta.is_file() {
+            // Seuls les fichiers réguliers sont touchés.
+            continue;
+        }
+        let destination = dest.join(&nom_destination);
+        let (dest_absente, dest_fichier) = match fs::symlink_metadata(&destination) {
+            Ok(m) if m.is_file() => (false, true),
+            // Dossier, lien symbolique (valide ou cassé), autre objet :
+            // la destination « existe » mais n'est pas un fichier régulier.
+            Ok(_) => (false, false),
+            Err(x) if x.kind() == io::ErrorKind::NotFound => (true, false),
+            Err(x) => {
+                etat.remarque(format!(
+                    "Backup {} ignoré, état de sa destination {} indéterminable ({}) : conservé.",
+                    chemin.display(),
+                    destination.display(),
+                    message_io(&x)
+                ));
+                continue;
+            }
+        };
+        trouves.push(BackupOrphelin {
+            sauvegarde: chemin,
+            destination,
+            dest_absente,
+            dest_fichier,
+            taille: meta.len(),
+            date: meta.mtime().max(0) as u64,
+        });
+    }
+    trouves.sort_by(|a, b| a.sauvegarde.cmp(&b.sauvegarde));
+    trouves
+}
+
+/// Pose la question « backups » et applique la réponse. Appelé verrou en main,
+/// avant toute écriture. Choix documentés (revues 10 et 10b) :
+/// - restauration = installation ATOMIQUE par `fs::hard_link` puis
+///   `fs::remove_file` du backup (même répertoire, donc même FS) : hard_link
+///   échoue avec EEXIST si la destination existe — y compris réapparue
+///   pendant la question — refuser proprement, jamais d'écrasement, SANS
+///   fenêtre de course (revue 10, C). Revue 10b (M1) : juste avant hard_link,
+///   re-vérification que le backup est TOUJOURS un fichier régulier —
+///   pendant la délibération (fenêtre de minutes) un processus externe a pu
+///   le remplacer par un lien symbolique (hard_link ne déréférence pas les
+///   liens : la destination deviendrait un lien vers une cible choisie) ou
+///   le supprimer ; si ce n'est plus un fichier régulier → remarque
+///   explicite, AUCUN acte, backup conservé. Limite résiduelle documentée :
+///   fenêtre de quelques microsecondes entre ce contrôle et hard_link.
+///   Revue 10b (M3, arbitrage « remarque + poursuivre ») : TOUT échec de
+///   l'acte autre que EEXIST (FS sans liens physiques type exFAT,
+///   permission…) → remarque explicite nommant le backup, backup conservé,
+///   AUCUNE erreur de planification : le sens sûr est « acte ≤
+///   consentement » (on fait moins que prévu, jamais plus), l'opération
+///   poursuit et réussit (code 0) et le backup sera re-détecté au run
+///   suivant. Si le remove_file qui suit hard_link échoue, la destination
+///   est déjà en place (même inode) : simple remarque, rien perdu.
+/// - suppression = UNIQUEMENT les backups dont la destination est un fichier
+///   régulier, re-vérifié AU MOMENT de supprimer ; destination absente,
+///   dossier, lien (valide ou cassé) ou état indéterminable → backup
+///   CONSERVÉ avec remarque explicite, même sur demande explicite.
+///   Limite résiduelle acceptée et documentée (revue 10, D) : fenêtre de
+///   quelques microsecondes entre le contrôle is_file() et remove_file,
+///   pour un processus externe hors verrou.
+/// - « ignorer », EOF (défaut), fermeture ou réponse invalide : rien n'est
+///   touché ; une réponse invalide est journalisée (repli fail-safe, jamais
+///   d'action sur une réponse ambiguë) et n'annule pas l'opération.
+///
+/// Compteurs de la question (exhaustifs, la liste étant tronquée à
+/// MAX_LISTE entrées — revue 10, F) : `n_absentes` = restaurables
+/// (destination absente), `n_presentes` = supprimables (destination fichier
+/// régulier) ; les entrées protégées (destination non fichier) ne comptent
+/// dans aucun des deux. Champs par entrée : `absente`, `supprimable`.
+fn traiter_backups_orphelins(etat: &Etat, backups: &[BackupOrphelin]) {
+    const MAX_LISTE: usize = 100;
+    let n_absentes = backups.iter().filter(|b| b.dest_absente).count();
+    let n_presentes = backups.iter().filter(|b| b.dest_fichier).count();
+    let liste: Vec<String> = backups
+        .iter()
+        .take(MAX_LISTE)
+        .map(|b| {
+            Obj::new()
+                .s(
+                    "backup",
+                    &b.sauvegarde
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                )
+                .s(
+                    "destination",
+                    &b.destination
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                )
+                .b("absente", b.dest_absente)
+                .b("supprimable", b.dest_fichier)
+                .n("taille", b.taille)
+                .n("date", b.date)
+                .fin()
+        })
+        .collect();
+    let q = Obj::new()
+        .s("t", "question")
+        .s("q", "backups")
+        .n("n", backups.len() as u64)
+        .n("n_absentes", n_absentes as u64)
+        .n("n_presentes", n_presentes as u64)
+        .brut("liste", &format!("[{}]", liste.join(",")))
+        .fin();
+    let reponse = etat.demander(q, "backups", "ignorer");
+    match reponse.as_str() {
+        "restaurer" => {
+            for b in backups {
+                if !b.dest_absente {
+                    etat.remarque(format!(
+                        "Backup {} non restauré : sa destination {} existe déjà (jamais d'écrasement) ; backup conservé.",
+                        b.sauvegarde.display(),
+                        b.destination.display()
+                    ));
+                    continue;
+                }
+                // Revue 10b (M1) : re-vérifier que le backup est TOUJOURS un
+                // fichier régulier juste avant l'acte — pendant la
+                // délibération (fenêtre de minutes) un processus externe a
+                // pu le remplacer par un lien symbolique (hard_link ne
+                // déréférence pas les liens) ou le supprimer. Sinon : aucun
+                // acte, backup conservé, remarque explicite.
+                match fs::symlink_metadata(&b.sauvegarde) {
+                    Ok(m) if m.is_file() => {}
+                    Ok(_) => {
+                        etat.remarque(format!(
+                            "Backup {} non restauré : ce n'est plus un fichier régulier au moment de l'acte (lien symbolique, dossier…) ; aucun acte, conservé.",
+                            b.sauvegarde.display()
+                        ));
+                        continue;
+                    }
+                    Err(x) => {
+                        etat.remarque(format!(
+                            "Backup {} non restauré : illisible au moment de l'acte ({}) ; aucun acte.",
+                            b.sauvegarde.display(),
+                            message_io(&x)
+                        ));
+                        continue;
+                    }
+                }
+                // Limite résiduelle documentée (revue 10b, M1) : fenêtre de
+                // quelques microsecondes entre ce contrôle et hard_link.
+                // Installation atomique (revue 10, C) : hard_link échoue avec
+                // EEXIST si la destination existe, sans fenêtre de course.
+                match fs::hard_link(&b.sauvegarde, &b.destination) {
+                    Ok(_) => {
+                        if let Err(x) = fs::remove_file(&b.sauvegarde) {
+                            // La destination est en place (même inode) : rien
+                            // perdu, copie surnuméraire conservée.
+                            etat.remarque(format!(
+                                "Backup {} restauré vers {} mais non supprimé ({}) : copie surnuméraire conservée.",
+                                b.sauvegarde.display(),
+                                b.destination.display(),
+                                message_io(&x)
+                            ));
+                        }
+                    }
+                    Err(x) if x.kind() == io::ErrorKind::AlreadyExists => {
+                        etat.remarque(format!(
+                            "Backup {} non restauré : sa destination {} existe (jamais d'écrasement) ; backup conservé.",
+                            b.sauvegarde.display(),
+                            b.destination.display()
+                        ));
+                    }
+                    Err(x) => {
+                        // Revue 10b (M3, arbitrage « remarque + poursuivre ») :
+                        // tout échec de l'acte autre que EEXIST (FS sans liens
+                        // physiques type exFAT, permission…) → remarque
+                        // explicite, backup conservé, AUCUNE erreur de
+                        // planification : « acte ≤ consentement », l'opération
+                        // poursuit et réussit ; le backup sera re-détecté au
+                        // run suivant.
+                        etat.remarque(format!(
+                            "Backup {} non restauré vers {} ({}) : backup conservé, opération poursuivie ; il sera re-proposé au run suivant.",
+                            b.sauvegarde.display(),
+                            b.destination.display(),
+                            message_io(&x)
+                        ));
+                    }
+                }
+            }
+        }
+        "supprimer" => {
+            for b in backups {
+                if b.dest_absente {
+                    // Règle non négociable : même sur demande explicite, un
+                    // backup dont la destination est absente est la seule copie
+                    // de l'original — conservé, avec remarque explicite.
+                    etat.remarque(format!(
+                        "Backup {} conservé : sa destination {} est absente, c'est la seule copie de l'original (suppression refusée).",
+                        b.sauvegarde.display(),
+                        b.destination.display()
+                    ));
+                    continue;
+                }
+                if !b.dest_fichier {
+                    // Revue 10 (bloquant A) : destination dossier, lien
+                    // symbolique (valide ou cassé) ou autre objet → état
+                    // indéterminé → conservé, JAMAIS supprimé.
+                    etat.remarque(format!(
+                        "Backup {} conservé : sa destination {} existe mais n'est pas un fichier régulier (dossier, lien…) ; suppression refusée.",
+                        b.sauvegarde.display(),
+                        b.destination.display()
+                    ));
+                    continue;
+                }
+                // Re-vérification AU MOMENT de supprimer (revue 10, A et D) :
+                // la destination doit être un fichier régulier confirmé.
+                match fs::symlink_metadata(&b.destination) {
+                    Ok(m) if m.is_file() => {}
+                    Ok(_) => {
+                        etat.remarque(format!(
+                            "Backup {} conservé : sa destination {} n'est plus un fichier régulier au moment de la suppression.",
+                            b.sauvegarde.display(),
+                            b.destination.display()
+                        ));
+                        continue;
+                    }
+                    Err(x) if x.kind() == io::ErrorKind::NotFound => {
+                        etat.remarque(format!(
+                            "Backup {} conservé : sa destination {} a disparu, c'est la seule copie de l'original (suppression refusée).",
+                            b.sauvegarde.display(),
+                            b.destination.display()
+                        ));
+                        continue;
+                    }
+                    Err(x) => {
+                        etat.remarque(format!(
+                            "Backup {} conservé : état de sa destination {} indéterminable ({}).",
+                            b.sauvegarde.display(),
+                            b.destination.display(),
+                            message_io(&x)
+                        ));
+                        continue;
+                    }
+                }
+                // Limite résiduelle documentée (revue 10, D) : fenêtre de
+                // quelques microsecondes entre ce contrôle et remove_file,
+                // pour un processus externe hors verrou.
+                if let Err(x) = fs::remove_file(&b.sauvegarde) {
+                    // Précédent du lot 6 (miroir) : l'utilisateur a confirmé la
+                    // suppression, son échec n'est pas un refus — erreur
+                    // explicite qui fait échouer le code de retour.
+                    etat.erreur_planification(format!(
+                        "Impossible de supprimer le backup {} : {}",
+                        b.sauvegarde.display(),
+                        message_io(&x)
+                    ));
+                }
+            }
+        }
+        // « annuler » ne vient que de la commande globale « annuler » (qui pose
+        // le drapeau d'annulation, honoré partout ailleurs) : CETTE question ne
+        // doit jamais annuler l'opération — rien n'est fait aux backups.
+        "ignorer" | "annuler" => {}
+        _ => {
+            etat.remarque(format!(
+                "Réponse invalide « {} » à la question « backups » : ignorée (aucun backup touché, opération poursuivie).",
+                reponse
+            ));
+        }
+    }
+}
+
 // ------------------------------------------------------------- historique --
 
 pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> PathBuf {
@@ -2062,6 +2445,27 @@ pub fn executer(cfg: Config) -> i32 {
             None
         }
     };
+
+    // --- sauvegardes orphelines (lot 10) -------------------------------------
+    // APRÈS l'acquisition du verrou et AVANT toute écriture. Revue 10
+    // (bloquant B) : le scan n'a lieu QUE si le verrou exclusif a été acquis —
+    // en fail-open (verrou impossible, lot 4), sans coordination un backup
+    // visible peut être ACTIF (appartenant à un autre moteur) : on ne scanne
+    // pas, on ne pose pas de question, l'opération poursuit normalement.
+    // La réservation de premier niveau qui suit relit l'état frais : une
+    // restauration faite ici est donc prise en compte par la planification.
+    if _verrou_destination.is_some() {
+        let backups = scanner_backups_orphelins(etat, &dest);
+        if !backups.is_empty() {
+            traiter_backups_orphelins(etat, &backups);
+            // Seule la commande globale « annuler » peut interrompre l'opération
+            // ici (drapeau posé par le fil stdin) ; la question « backups », elle,
+            // ne l'annule jamais.
+            if etat.annule() {
+                return fin(ctx, "annule", &[], rapporteur);
+            }
+        }
+    }
 
     // --- réservation de premier niveau à frais, verrou en main ------------
     // (revue à froid du lot 4) : les noms libres et les réservations sont
