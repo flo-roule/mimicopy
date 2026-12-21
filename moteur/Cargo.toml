@@ -1,6 +1,6 @@
 [package]
 name = "mimicopy-moteur"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Mimicopy : moteur de copie avec vérification par empreinte (BLAKE2b, SHA-256)"

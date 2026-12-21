@@ -37,7 +37,7 @@ Première version.
 - puce une
 - puce deux
 
-## 2.1
+## 2.2
 
 Version courante.
 
@@ -52,14 +52,14 @@ class TestAnalyserNotes(unittest.TestCase):
 
     def test_nominal_titres_contenus_et_puces(self):
         notes = cs_noyau.analyser_notes_version(EXTRAIT)
-        self.assertEqual([n["titre"] for n in notes], ["2.1", "2.0", "1.0"])
+        self.assertEqual([n["titre"] for n in notes], ["2.2", "2.0", "1.0"])
         self.assertEqual(notes[2]["contenu"], "Première version.\n• puce une\n• puce deux")
         self.assertEqual(notes[0]["contenu"], "Version courante.")
 
     def test_tri_de_la_plus_recente_a_la_plus_ancienne(self):
         """L'ordre du fichier n'importe pas : le tri est numérique descendant."""
         notes = cs_noyau.analyser_notes_version(EXTRAIT)
-        self.assertEqual([n["version"] for n in notes], [(2, 1), (2, 0), (1, 0)])
+        self.assertEqual([n["version"] for n in notes], [(2, 2), (2, 0), (1, 0)])
 
     def test_tri_numerique_pas_alphabetique(self):
         texte = "## 2.9\n\nneuf\n\n## 2.10\n\ndix\n"
@@ -144,7 +144,7 @@ class TestChargerNotes(unittest.TestCase):
     def test_nominal_depuis_fichier(self):
         self.ecrire(EXTRAIT)
         notes = cs_noyau.charger_notes_version(self.chemin)
-        self.assertEqual([n["version"] for n in notes], [(2, 1), (2, 0), (1, 0)])
+        self.assertEqual([n["version"] for n in notes], [(2, 2), (2, 0), (1, 0)])
 
     def test_chemin_par_defaut_est_versions_a_cote_du_module(self):
         self.assertEqual(cs_noyau.VERSIONS,
