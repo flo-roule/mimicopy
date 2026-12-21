@@ -65,7 +65,18 @@ fn commande(bac: &BacASable) -> Command {
         .env("XDG_RUNTIME_DIR", bac.chemin().join("runtime"))
         .env_remove("CS_TEST_CORROMPRE")
         .env_remove("CS_TEST_TOUJOURS")
-        .env_remove("CS_TEST_DIRECT");
+        .env_remove("CS_TEST_DIRECT")
+        .env_remove("CS_TEST_CONFLIT_BRUT");
+    commande
+}
+
+/// Commande avec le hook de test CS_TEST_CONFLIT_BRUT (debug uniquement,
+/// inerte en release) : court-circuite la validation amont de --conflit dans
+/// main.rs pour exercer executer()/planifier_fichier() DIRECTEMENT avec une
+/// valeur que main.rs refuserait (défense en profondeur, section C).
+fn commande_brute(bac: &BacASable) -> Command {
+    let mut commande = commande(bac);
+    commande.env("CS_TEST_CONFLIT_BRUT", "1");
     commande
 }
 
@@ -158,6 +169,50 @@ fn copier_avec_reponse(
         .arg(destination)
         .arg("--conflit")
         .arg("demander")
+        .arg(source)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("lancement du moteur");
+    enfant
+        .stdin
+        .as_mut()
+        .expect("stdin du moteur")
+        .write_all(format!("{}\n", reponse).as_bytes())
+        .expect("écriture de la réponse sur stdin");
+    enfant
+        .stdin
+        .as_mut()
+        .expect("stdin du moteur")
+        .flush()
+        .expect("flush de stdin");
+    enfant.wait_with_output().expect("fin du moteur")
+}
+
+/// Lance `copier --vers DEST --conflit VALEUR SOURCE` avec le hook de test
+/// CS_TEST_CONFLIT_BRUT (validation amont court-circuitée) en écrivant une
+/// ligne de réponse sur stdin — exerce executer() DIRECTEMENT avec une valeur
+/// que main.rs refuserait (section C, défense en profondeur).
+fn copier_brut_avec_reponse(
+    bac: &BacASable,
+    id: &str,
+    destination: &Path,
+    source: &Path,
+    valeur: &str,
+    reponse: &str,
+) -> Output {
+    fs::create_dir_all(destination).expect("création de la destination");
+    let mut enfant = commande_brute(bac)
+        .arg("copier")
+        .arg("--historique")
+        .arg(bac.chemin().join("historique"))
+        .arg("--id")
+        .arg(id)
+        .arg("--vers")
+        .arg(destination)
+        .arg("--conflit")
+        .arg(valeur)
         .arg(source)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -904,6 +959,149 @@ fn echec_ecriture_fichier_empreintes_compte_dans_le_code_de_retour() {
         fs::read(destination.join("fichier.txt")).unwrap(),
         b"contenu\n",
         "la copie elle-même a réussi : {}",
+        journal(&sortie)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// C. Défense en profondeur sur les formes « demander:* » (durcissement)
+//
+// La validation amont de main.rs (code 64) refuse déjà toute forme combinée
+// dont la première partie est « demander ». Ces tests court-circuitent cette
+// validation via le hook de test CS_TEST_CONFLIT_BRUT (debug uniquement,
+// inerte en release) pour exercer executer() / planifier_fichier() DIRECTEMENT
+// avec cfg.conflit = "demander:renommer" — et prouver qu'aucune dégradation
+// silencieuse en « ignorer » n'est possible si l'amont était contourné :
+//   - la question « conflits » est posée dès que la PREMIÈRE partie est
+//     « demander » (pas seulement sur l'égalité stricte) ;
+//   - une réponse stdin « demander:* » est refusée explicitement (code 3) ;
+//   - « demander » parvenu à planifier_fichier() échoue bruyamment
+//     (erreur_planification → code 1) au lieu d'un saut silencieux.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn demander_suffixe_pose_la_question_si_validation_contournee() {
+    // Avec la validation amont court-circuitée, « demander:renommer » atteint
+    // executer() : la question « conflits » doit être posée (première partie
+    // « demander ») et la réponse stdin appliquée — pas de saut silencieux.
+    let (bac, source, present) = scenario_conflit("brut-suffixe-question");
+    let destination = bac.chemin().join("dest");
+    let sortie = copier_brut_avec_reponse(
+        &bac,
+        "brut-suffixe-question",
+        &destination,
+        &source,
+        "demander:renommer",
+        "conflit ecraser",
+    );
+    let stdout = String::from_utf8_lossy(&sortie.stdout);
+    assert!(
+        stdout.contains("\"t\":\"question\"") && stdout.contains("\"q\":\"conflits\""),
+        "la question « conflits » doit être posée pour « demander:renommer » (première partie « demander ») : {}",
+        journal(&sortie)
+    );
+    assert!(
+        sortie.status.success(),
+        "la réponse « ecraser » doit s'appliquer : {}",
+        journal(&sortie)
+    );
+    assert_eq!(
+        fs::read(&present).unwrap(),
+        b"NOUVEAU\n",
+        "la réponse à la question doit être appliquée : {}",
+        journal(&sortie)
+    );
+}
+
+#[test]
+fn reponse_demander_suffixe_refusee_si_validation_contournee() {
+    // Même contournement de l'amont : une RÉPONSE « demander:* » à la question
+    // « conflits » doit être refusée explicitement (erreur fatale code 3) —
+    // redemander n'a pas de sens après la question (valider_conflit avec
+    // demander_permis = false sur la réponse stdin).
+    let (bac, source, present) = scenario_conflit("brut-suffixe-reponse");
+    let destination = bac.chemin().join("dest");
+    let sortie = copier_brut_avec_reponse(
+        &bac,
+        "brut-suffixe-reponse",
+        &destination,
+        &source,
+        "demander:renommer",
+        "conflit demander:ecraser",
+    );
+    assert_eq!(
+        sortie.status.code(),
+        Some(3),
+        "une réponse « demander:* » doit être refusée (erreur fatale, code 3) : {}",
+        journal(&sortie)
+    );
+    let stdout = String::from_utf8_lossy(&sortie.stdout);
+    assert!(
+        stdout.contains("\"t\":\"erreur\"") && stdout.contains("invalide"),
+        "l'erreur doit être explicite dans les événements : {}",
+        journal(&sortie)
+    );
+    assert_eq!(
+        fs::read(&present).unwrap(),
+        b"ANCIEN\n",
+        "aucune écriture ne doit avoir lieu : {}",
+        journal(&sortie)
+    );
+}
+
+#[test]
+fn demander_en_planification_echoue_bruyamment_si_validation_contournee() {
+    // Avec --liste, les entrées arrivent DIRECTEMENT à planifier_fichier()
+    // (pas de passe de détection des conflits, donc aucune question possible) :
+    // c'est le chemin qui atteignait le bras par défaut « saut silencieux ».
+    // Si la politique « demander » y parvenait (amont contourné), elle doit
+    // échouer BRUYAMMENT (erreur_planification → code 1, remarque explicite)
+    // au lieu d'être dégradée silencieusement en « ignorer ».
+    let bac = BacASable::nouveau("brut-demander-planification");
+    let source = bac.chemin().join("src/fichier.txt");
+    let present = bac.chemin().join("dest/fichier.txt");
+    ecrire(&source, b"NOUVEAU\n");
+    ecrire(&present, b"ANCIEN\n");
+    let destination = bac.chemin().join("dest");
+    let liste = bac.chemin().join("liste.jsonl");
+    ecrire(
+        &liste,
+        format!(
+            "{{\"src\": \"{}\", \"dst\": \"{}\"}}\n",
+            source.display(),
+            present.display()
+        )
+        .as_bytes(),
+    );
+    let sortie = commande_brute(&bac)
+        .arg("copier")
+        .arg("--historique")
+        .arg(bac.chemin().join("historique"))
+        .arg("--id")
+        .arg("brut-demander-planification")
+        .arg("--vers")
+        .arg(&destination)
+        .arg("--conflit")
+        .arg("demander:renommer")
+        .arg("--liste")
+        .arg(&liste)
+        .output()
+        .expect("exécution du moteur");
+    assert_eq!(
+        sortie.status.code(),
+        Some(1),
+        "« demander » parvenu à la planification doit échouer bruyamment (code 1) au lieu d'un saut silencieux : {}",
+        journal(&sortie)
+    );
+    assert!(
+        remarques_finales(&sortie).contains("demander"),
+        "la remarque doit expliquer l'échec : {}",
+        journal(&sortie)
+    );
+    assert_eq!(
+        fs::read(&present).unwrap(),
+        b"ANCIEN\n",
+        "aucune écriture ne doit avoir lieu : {}",
         journal(&sortie)
     );
 }

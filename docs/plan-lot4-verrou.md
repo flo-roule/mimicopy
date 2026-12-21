@@ -64,9 +64,9 @@ destinations sans se coordonner (limite connue du README et du plan lot 1).
 - [x] README mis à jour : la limite « Ne lancez pas deux moteurs sur les
       mêmes destinations » est remplacée par le comportement réel + limites
       ci-dessus ; doc `//!` de `main.rs` complétée.
-- [ ] Pipeline `tools/check.sh` complet vert ; revue à froid effectuée.
-      (Pipeline `tools/check.sh` complet vert au moment du constat ;
-      la revue à froid reste à faire par l'agent principal.)
+- [x] Pipeline `tools/check.sh` complet vert ; revue à froid effectuée.
+      (Pipeline `tools/check.sh` complet vert ; revue 4 effectuée,
+      retouches A à E et contre-revue traitées — commit `36c17eb`.)
 
 ## Constat de réalisation (lot 4)
 
@@ -193,13 +193,14 @@ n'ont jamais fléché.
   le dossier `verrous` est chmod 700 ; un chmod 700 sur la base serait un
   durcissement complémentaire à arbitrer.
 - **Retouche 2 (`--liste --conflit renommer`)** : fix SÉPARÉ, hors périmètre de
-  ce document — il sera documenté dans son propre commit par l'agent
-  principal (fichiers : `planifier_fichier` dans `moteur/src/operation.rs`,
-  nouveau `moteur/tests/liste_renommer.rs`).
+  ce document — traité et commité dans `00c98d5` par l'agent principal,
+  relu en revue 4b (fichiers : `planifier_fichier` dans
+  `moteur/src/operation.rs`, nouveau `moteur/tests/liste_renommer.rs`).
 
 ## Journal
 
 - [x] Cadrage commité (8c6922f).
-- [ ] Lot 4 terminé, vérifié, revu à froid et commité.
-      (Implémentation et vérifications vertes ; revue à froid et commit
-      restent à la charge de l'agent principal.)
+- [x] Lot 4 terminé, vérifié, revu à froid et commité.
+      (Revue à froid effectuée : revue 4 (retouches A à E et contre-revue
+      traitées), commit `36c17eb` ; fix séparé `--liste --conflit renommer`
+      relu en revue 4b, commit `00c98d5`.)

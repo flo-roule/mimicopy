@@ -30,8 +30,8 @@ mélanger, puis un `os.replace` publie ce mélange dans `ETAT` : l'icône
       (ex. conserver le dernier état valide en cas de JSON invalide) —
       décider et documenter, ne pas refaire l'icône.
 - [x] Plan coché + journal ; courte section dans `docs/plan-robustesse.md`.
-- [ ] Pipeline complet vert ; revue à froid. (Pipeline vert ; revue à
-      froid à la charge de l'agent principal.)
+- [x] Pipeline complet vert ; revue à froid. (Pipeline vert ; revue à
+      froid effectuée — revue 9 —, lot commité dans `372c422`.)
 
 ## Analyse des chemins d'appel (faite AVANT le correctif)
 
@@ -63,6 +63,58 @@ suivants lui transmettent leurs arguments, cf. cs_app.py) et l'icône ne
 fait que lire ETAT — un `threading.Lock` intra-processus est donc
 suffisant. `enregistrer_config()` a le même motif `.tmp` + `os.replace`
 mais n'est appelé que depuis le fil UI : hors lot, signalé pour la revue.
+
+## Durcissement ultérieur (validé) : `enregistrer_config()` sous `_VERROU_ETAT`
+
+La limite signalée ci-dessus (« hors lot ») est **levée** : le corps de
+`enregistrer_config()` (makedirs → open `.tmp` → `json.dump` → `os.replace`)
+est désormais enveloppé dans `with _VERROU_ETAT:` — le MÊME verrou feuille
+que `ecrire_etat()`, réutilisé plutôt qu'un verrou dédié (même fichier
+`.tmp` + `os.replace`, même risque de JSON mélangé si deux fils y écrivent
+concurremment).
+
+Analyse deadlock (faite AVANT le correctif, lecture de tous les chemins
+d'appel) :
+
+- Seuls deux appelants, tous deux sur le fil UI (callbacks GTK) :
+  `cs_app.py` `DialogueConflits.valider` (clic « Continuer ») et
+  `Preferences.maj` (signaux des widgets) — aucun ne tient `File.verrou`
+  ni `_VERROU_ETAT`.
+- `ecrire_etat()` n'appelle jamais `enregistrer_config()` (pas de
+  réentrance) ; `enregistrer_config()` n'appelle pas `ecrire_etat()`.
+- Pendant `_VERROU_ETAT`, ni `ecrire_etat()` (`courante()`/`en_attente()`
+  lisent `taches` sans `File.verrou`) ni le corps de `enregistrer_config()`
+  (makedirs/open/replace) ne prennent d'autre verrou : `_VERROU_ETAT`
+  reste une **feuille** dans l'ordre des verrous — aucun cycle d'attente,
+  aucun deadlock possible, y compris si un futur appelant invoquait
+  `enregistrer_config()` en tenant `File.verrou`.
+- Comportement d'erreur inchangé : contrairement à `ecrire_etat()`, les
+  `OSError` de `enregistrer_config()` ne sont PAS avalées (elles remontaient
+  déjà aux appelants UI avant le durcissement).
+- La lecture (`charger_config()`) n'est pas verrouillée : `os.replace` étant
+  atomique, un lecteur concurrent voit l'ancien ou le nouveau fichier,
+  jamais un JSON mélangé.
+
+Preuves rouge/vert : `tests/test_noyau.py` →
+`TestEnregistrerConfigConcurrence` (2 tests, même démarche que
+`TestEcritureEtatConcurrence`) :
+
+- **blanc-boîte — preuve rouge DÉTERMINISTE** (rendez-vous dans l'open
+  espion : deux fils dans la section critique à coup sûr sans verrou) ;
+- **boîte noire — corruption reproductible dans la quasi-totalité des runs**
+  sur code vulnérable, pas garantie à 100 % (revue à froid : la première
+  version, avec barrière AVANT `open_reel`, laissait ~15-20 % de passes
+  vacuous — la barrière synchronisait l'arrivée au espion, pas l'ouverture ;
+  le fil A pouvait terminer open→write→close→replace pendant que B se
+  réveillait). Version durcie : barrière APRÈS l'ouverture réelle (les deux
+  fils ont ouvert le MÊME `.tmp` avant toute écriture) + enveloppe retardant
+  la 1re écriture du fil B jusqu'à la clôture du fil A → contenu court
+  recouvrant le préfixe du contenu long : `config.json` relue = « Extra data »
+  sans verrou ; JSON valide égal à l'un des contenus avec. Seul aléa résiduel :
+  un fil retardé de plus de 2 s (négligeable).
+
+Rouge prouvé sur le code sans correction (stash jetable, sans commit),
+vert après.
 
 ## Choix : verrou dédié plutôt que `.tmp` unique par fil
 
@@ -131,7 +183,7 @@ n'est pas refaite.
 - `ruff check app/ tests/` vert ; `tools/check.sh` complet vert
   (build Rust, tests Rust/Python, clippy, ruff, bandit, cargo-audit,
   gitleaks, semgrep, fmt, intégration, garde-fou HOME).
-- Non commité : revue à froid puis commit à la charge de l'agent principal.
+- Revu à froid (revue 9) puis commité dans `372c422`.
 
 Fichiers modifiés : `app/cs_noyau.py` (verrou `_VERROU_ETAT` +
 `ecrire_etat` sérialisée), `tests/test_noyau.py` (classe
@@ -141,12 +193,11 @@ Fichiers modifiés : `app/cs_noyau.py` (verrou `_VERROU_ETAT` +
 
 ## Journal
 
-- [ ] Lot 9 terminé, vérifié, revu à froid et commité.
-- Implémentation et vérifications faites (non commité, en attente de revue
-  à froid) : analyse des chemins d'appel documentée ci-dessus, verrou
-  feuille `_VERROU_ETAT` (aucun deadlock possible), OSError toujours
-  avalées, décision cs_icone documentée (pas de durcissement), rouge
-  déterministe blanc-boîte 3/3 + boîte noire 10/10 sur l'ancien code
-  (limites honnêtes documentées), 114 tests verts, concurrence relancée
-  5×, ruff et `tools/check.sh` complet verts. Revu à froid et commit
-  restent à la charge de l'agent principal.
+- [x] Lot 9 terminé, vérifié, revu à froid et commité (`372c422`).
+- Implémentation et vérifications faites : analyse des chemins d'appel
+  documentée ci-dessus, verrou feuille `_VERROU_ETAT` (aucun deadlock
+  possible), OSError toujours avalées, décision cs_icone documentée (pas de
+  durcissement), rouge déterministe blanc-boîte 3/3 + boîte noire 10/10 sur
+  l'ancien code (limites honnêtes documentées), 114 tests verts,
+  concurrence relancée 5×, ruff et `tools/check.sh` complet verts. Revu à
+  froid (revue 9) et commité dans `372c422`.

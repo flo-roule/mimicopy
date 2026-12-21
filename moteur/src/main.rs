@@ -189,6 +189,20 @@ fn main() {
     if mode == Mode::Deplacer && cfg.miroir {
         sortir("--miroir est incompatible avec deplacer");
     }
+    // Durcissement « demander:* » (défense en profondeur) — hook de TEST
+    // uniquement, compilé sous #[cfg(debug_assertions)] donc INERTE dans le
+    // binaire release (même pattern que CS_TEST_DIRECT / CS_TEST_CORROMPRE,
+    // cf. tests/integration.sh). Il court-circuite la validation amont de
+    // --conflit / --conflit-different CI-DESSOUS pour permettre aux tests
+    // d'intégration (moteur/tests/silencieux.rs) d'exercer executer() et
+    // planifier_fichier() DIRECTEMENT avec une valeur que main.rs refuserait
+    // (ex. « demander:renommer ») : la validation amont est précisément ce
+    // que ces tests doivent contourner pour prouver la défense en profondeur
+    // dans executer(). Ne jamais utiliser hors tests.
+    #[cfg(debug_assertions)]
+    let conflit_brut = std::env::var("CS_TEST_CONFLIT_BRUT").is_ok();
+    #[cfg(not(debug_assertions))]
+    let conflit_brut = false;
     // Lot 6 : refus explicite des valeurs --conflit / --conflit-different
     // invalides, y compris CHAQUE partie des formes combinées
     // « intelligent:renommer » (auparavant converties silencieusement en
@@ -197,26 +211,34 @@ fn main() {
     // elle-même, quel que soit le mode ; « demander » reste une valeur
     // valide, refusée ensuite avec --liste comme avant.
     // Revue lot 6 (trou réel) : une forme combinée dont la première partie
-    // est « demander » est refusée — executer() ne pose la question que sur
+    // est « demander » est refusée — executer() ne posait la question que sur
     // la chaîne exacte « demander », donc « demander:renommer » était dégradé
     // silencieusement en « ignorer » sans poser la question. « demander »
     // SEUL reste accepté (hors --liste) et pose la question comme avant.
-    if cfg
-        .conflit
-        .split_once(':')
-        .is_some_and(|(premiere, _)| premiere == "demander")
+    // Durcissement ultérieur (défense en profondeur, sans changer le
+    // comportement CLI) : executer() pose désormais la question dès que la
+    // PREMIÈRE partie est « demander », la réponse stdin « demander:* » est
+    // refusée (code 3) et planifier_fichier() échoue bruyamment sur
+    // « demander » — ce refus amont reste la première ligne de défense.
+    if !conflit_brut
+        && cfg
+            .conflit
+            .split_once(':')
+            .is_some_and(|(premiere, _)| premiere == "demander")
     {
         sortir(
             "--conflit demander ne prend pas de suffixe ; utilisez demander seul ou intelligent:renommer",
         );
     }
-    if let Err(message) = operation::valider_conflit(&cfg.conflit, true) {
-        sortir(&format!("--conflit : {}", message));
+    if !conflit_brut {
+        if let Err(message) = operation::valider_conflit(&cfg.conflit, true) {
+            sortir(&format!("--conflit : {}", message));
+        }
+        if let Err(message) = operation::valider_conflit_different(&cfg.conflit_different) {
+            sortir(&format!("--conflit-different : {}", message));
+        }
     }
-    if let Err(message) = operation::valider_conflit_different(&cfg.conflit_different) {
-        sortir(&format!("--conflit-different : {}", message));
-    }
-    if cfg.liste.is_some() && cfg.conflit.split(':').next() == Some("demander") {
+    if !conflit_brut && cfg.liste.is_some() && cfg.conflit.split(':').next() == Some("demander") {
         sortir("--conflit demander n'est pas supporté avec --liste ; utilisez ignorer, intelligent, recent, ecraser ou renommer");
     }
     if cfg.sources.is_empty() && cfg.liste.is_none() && cfg.attendu.is_none() {

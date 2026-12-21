@@ -1345,8 +1345,36 @@ impl Ctx {
                         dst.display()
                     );
                 }
-                _ => {
+                // « ignorer » : politique validée, saut silencieux compté
+                // (comportement inchangé) — bras explicite pour ne pas
+                // partager le bras par défaut avec les valeurs qui ne
+                // devraient jamais parvenir ici.
+                "ignorer" => {
                     e.sautes.fetch_add(1, Relaxed);
+                    return;
+                }
+                // Durcissement (défense en profondeur) : « demander » ne doit
+                // JAMAIS atteindre la planification — la question « conflits »
+                // est posée en amont dans executer() et sa réponse remplace
+                // cfg.conflit. Si cette valeur parvient ici (validation amont
+                // contournée, ou conflit apparu en cours d'opération après la
+                // passe de détection), échec BRUYANT au lieu du saut
+                // silencieux qui dégradait la politique en « ignorer ».
+                "demander" => {
+                    e.erreur_planification(format!(
+                        "Conflit avec la politique « demander » sans question préalable : {}",
+                        dst.display()
+                    ));
+                    return;
+                }
+                // Toute autre valeur inconnue ne devrait pas non plus parvenir
+                // ici (filet de validation d'executer()) : échec bruyant.
+                _ => {
+                    e.erreur_planification(format!(
+                        "Politique de conflit inconnue « {} » : {}",
+                        self.cfg.conflit,
+                        dst.display()
+                    ));
                     return;
                 }
             }
@@ -2331,7 +2359,19 @@ pub fn executer(cfg: Config) -> i32 {
         }
     }
     let mut annule_question = false;
-    if !conflits.is_empty() && cfg.conflit == "demander" {
+    // Durcissement (défense en profondeur) : la question est posée dès que la
+    // PREMIÈRE partie de cfg.conflit (split_once sur ':') est « demander »,
+    // pas seulement sur l'égalité stricte — une forme « demander:X » qui
+    // parviendrait ici en contournant la validation de main.rs pose la
+    // question au lieu d'être dégradée silencieusement en « ignorer » par
+    // planifier_fichier. Comportement CLI inchangé : main.rs refuse déjà
+    // ces formes en amont (code 64).
+    let demande_conflits = cfg
+        .conflit
+        .split_once(':')
+        .map_or(cfg.conflit.as_str(), |(premiere, _)| premiere)
+        == "demander";
+    if !conflits.is_empty() && demande_conflits {
         let exemples: Vec<String> = conflits
             .iter()
             .take(5)
@@ -2372,7 +2412,11 @@ pub fn executer(cfg: Config) -> i32 {
             // Lot 6 : la réponse stdin est validée (chaque partie des formes
             // combinées) ; une valeur invalide est refusée explicitement au
             // lieu d'être convertie silencieusement en « ignorer » par le
-            // fallback ci-dessous (supprimé).
+            // fallback ci-dessous (supprimé). demander_permis = false : une
+            // réponse « demander » ou « demander:* » y est refusée (redemander
+            // n'a pas de sens après la question) — revérifié de bout en bout
+            // par le durcissement « demander:* » (test
+            // reponse_demander_suffixe_refusee_si_validation_contournee).
             if let Err(message) = valider_conflit(&r, false) {
                 return erreur_fatale(&format!("Réponse à la question « conflits » : {}", message));
             }
