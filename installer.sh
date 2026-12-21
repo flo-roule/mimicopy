@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installe Mimicopy 2.1 dans votre compte :
+# Installe Mimicopy 2.2 dans votre compte :
 #   - le moteur de copie (Rust) et l'application (Python, GTK 4) ;
 #   - l'icône de la barre du haut, lancée à l'ouverture de session ;
 #   - les actions du clic droit dans Fichiers (Nautilus).
@@ -299,7 +299,7 @@ if (( ICONE_AUTO )) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
   nohup "$BIN/mimicopy-icone" >/dev/null 2>&1 &
 fi
 
-echo "Mimicopy 2.1 est installée."
+echo "Mimicopy 2.2 est installée."
 if [[ -n "$MENU" ]]; then
   echo "• Clic droit sur des fichiers : « Copie sécurisée vers », « Déplacement sécurisé vers »,"
   echo "  « Vérifier l'intégrité » ; clic droit dans un dossier : « Coller avec Mimicopy »."

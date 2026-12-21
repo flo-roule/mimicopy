@@ -214,7 +214,7 @@ class TestInstaller(unittest.TestCase):
         code, sortie = self._lancer(paquets=REQUIS + OPTIONS)
         self.assertEqual(code, 0, sortie)
         self.assertIn("Toutes les dépendances sont déjà installées.", sortie)
-        self.assertIn("Mimicopy 2.1 est installée.", sortie)
+        self.assertIn("Mimicopy 2.2 est installée.", sortie)
         self.assertTrue(self._installe())
 
     def test_refus_rien_avec_requis_manquants(self):
@@ -223,7 +223,7 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("ERREUR", sortie)
         for paquet in REQUIS:
             self.assertIn(paquet, sortie)
-        self.assertNotIn("Mimicopy 2.1 est installée.", sortie)
+        self.assertNotIn("Mimicopy 2.2 est installée.", sortie)
         self.assertFalse(self._installe())
 
     def test_indispensables_seulement_echec_installation(self):
@@ -258,7 +258,7 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("icône de la barre du haut", sortie)
         self.assertIn("clic droit", sortie)
         self.assertIn("partages réseau", sortie)
-        self.assertIn("Mimicopy 2.1 est installée.", sortie)
+        self.assertIn("Mimicopy 2.2 est installée.", sortie)
         self.assertTrue(self._installe())
         etat = self.etat.read_text()
         for paquet in REQUIS:
@@ -271,7 +271,7 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("icône de la barre du haut", sortie)
         self.assertIn("clic droit", sortie)
         self.assertIn("partages réseau", sortie)
-        self.assertIn("Mimicopy 2.1 est installée.", sortie)
+        self.assertIn("Mimicopy 2.2 est installée.", sortie)
         self.assertTrue(self._installe())
 
     def test_sans_dependances_gtk4_absent(self):

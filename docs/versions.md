@@ -17,9 +17,9 @@ version de l'application (`VERSION` dans cs_noyau.py), ex. `## 2.1` et non
 Le jour d'une release, renommer la section « en préparation » en version
 publiée et mettre à jour VERSION et Cargo.toml.
 
-## 2.2 (en préparation)
+## 2.2
 
-Changements depuis la 2.1 (lots 1 à 5 de robustesse) :
+Changements depuis la 2.1 :
 
 - Protections contre les pertes de données : refus des listes ambiguës et de
   `--miroir` avec un déplacement avant toute écriture ; destination
@@ -59,6 +59,27 @@ Changements depuis la 2.1 (lots 1 à 5 de robustesse) :
 - Notes de version consultables dans l'application : fenêtre dédiée, bouton
   « Voir les nouveautés » dans la fenêtre « À propos », entrée « Notes de
   version » du menu de l'icône et commande `mimicopy --notes-version`.
+- Refus explicite des valeurs `--conflit` invalides (code 64) et échecs du
+  miroir comptés dans le code de retour.
+- `--limite` est désormais appliqué en mode `verifier` (avant : accepté sans
+  effet).
+- Les compteurs d'erreurs de l'interface sont alignés sur le code de retour
+  du moteur.
+- L'extension Fichiers (Nautilus) applique la même configuration validée que
+  l'application : une valeur invalide n'y est plus honorée silencieusement.
+- L'état interne (file d'attente) est écrit de façon sérialisée : plus de
+  risque de fichier d'état corrompu par deux écritures simultanées.
+- Sauvegardes orphelines `.mimicopy-backup-*` : après un arrêt brutal, un
+  backup resté dans la destination est détecté et l'application propose de le
+  restaurer ou de le supprimer (avec confirmation), au lieu de le laisser sans
+  explication. La restauration n'écrase jamais une destination existante et la
+  suppression ne touche que les backups dont la destination est un fichier
+  présent.
+- Un conflit apparu en cours de copie avec la politique « demander » (défaut)
+  fait désormais échouer l'opération avec une remarque, au lieu d'un saut
+  silencieux.
+- L'écriture des préférences est sérialisée : plus de risque de configuration
+  corrompue.
 
 ## 2.1
 

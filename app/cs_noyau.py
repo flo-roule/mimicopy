@@ -25,7 +25,7 @@ ETAT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", NOM, "etat.json
 LOGO = os.path.join(DOSSIER_LIB, "mimicopy-logo.png")
 VERSIONS = os.path.join(DOSSIER_LIB, "versions.md")
 LICENCE = os.path.join(DOSSIER_LIB, "LICENSE")
-VERSION = "2.1"
+VERSION = "2.2"
 
 
 def migrer():

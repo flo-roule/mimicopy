@@ -1,4 +1,4 @@
-# Mimicopy 2.1
+# Mimicopy 2.2
 
 Mimicopy fait des copies et des déplacements vérifiés par empreinte (BLAKE2b ou SHA-256), avec file d'attente,
 courbe de débit en temps réel, historique et icône dans la barre du haut.
@@ -6,8 +6,8 @@ courbe de débit en temps réel, historique et icône dans la barre du haut.
 ## Installation
 
 ```bash
-tar xzf mimicopy-2.1.tar.gz
-bash mimicopy-2.1/installer.sh
+tar xzf mimicopy-2.2.tar.gz
+bash mimicopy-2.2/installer.sh
 ```
 
 Lancez l'installateur avec votre compte, sans sudo. Il affiche les paquets manquants,
