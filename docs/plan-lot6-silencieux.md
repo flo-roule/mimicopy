@@ -165,6 +165,55 @@ journal).
    sans que le manifeste le déclare. Build/test/clippy `--locked` toujours
    verts (Cargo.lock inchangé).
 
+## Durcissement ultérieur (validé) : défense en profondeur « demander:* »
+
+La retouche de revue ci-dessus refusait les formes « demander:* » dans
+`main.rs` (première ligne de défense). Le durcissement ci-dessous ajoute la
+défense en profondeur DANS `executer()` / `planifier_fichier()`, **sans
+changer le comportement CLI** (l'amont refuse toujours code 64 avant) :
+
+1. **Question « conflits » sur la PREMIÈRE partie** (`operation.rs`,
+   `executer()`) : la condition passe de l'égalité stricte
+   `cfg.conflit == "demander"` à « la première partie (split_once sur `:`)
+   est « demander » ». Une forme « demander:X » qui parviendrait à
+   `executer()` en contournant l'amont pose la question au lieu d'être
+   dégradée silencieusement.
+2. **Réponse stdin « demander:* » refusée** : `valider_conflit(&r, false)`
+   (`demander_permis = false`) était DÉJÀ en place au lot 6 sur la réponse
+   stdin — le durcissement la revérifie de bout en bout au niveau
+   `executer()` (test dédié, contournement de l'amont) : refus explicite
+   `erreur_fatale` code 3. Le filet post-split sur `cfg.conflit` garde
+   délibérément `demander_permis = true` (sinon il refuserait à tort le
+   défaut « demander » sans conflit — comportement CLI validé inchangé).
+3. **`planifier_fichier()` : fin du saut silencieux par défaut**. Le bras
+   `_` avalait « ignorer » (politique validée) MAIS AUSSI « demander » et
+   toute valeur inconnue. Désormais : bras explicite `"ignorer"` (saut
+   silencieux compté, inchangé), bras `"demander"` → `erreur_planification`
+   (échec bruyant, code 1), bras `_` → `erreur_planification` (valeur
+   inconnue). Atteignabilité de « demander » via la CLI : uniquement dans la
+   fenêtre TOCTOU où un conflit apparaît en cours d'opération APRÈS la passe
+   de détection (la question, posée sur l'état de la passe, ne couvre pas ce
+   fichier) — **effet de bord assumé et signalé** : ce cas passe d'un saut
+   silencieux (code 0, copie perdue sans trace) à une erreur explicite
+   (code 1 + remarque), aligné sur l'objectif du lot (« plus aucune politique
+   dégradée ne passe silencieusement »). Aucun test existant ne couvrait
+   cette fenêtre.
+
+**Mécanisme de test** : hook `CS_TEST_CONFLIT_BRUT` dans `main.rs`, compilé
+sous `#[cfg(debug_assertions)]` — **inerte dans le binaire release** (même
+pattern que `CS_TEST_DIRECT` / `CS_TEST_CORROMPRE`, cf. `tests/integration.sh`).
+Il court-circuite la validation amont de `--conflit` pour permettre aux tests
+d'exercer `executer()` / `planifier_fichier()` DIRECTEMENT avec
+`cfg.conflit = "demander:renommer"` (le test `--liste` atteint
+`planifier_fichier()` sans passe de détection de conflits, donc sans question
+possible — chemin déterministe, sans course).
+
+**Preuves rouge/vert** (`moteur/tests/silencieux.rs`, section C, 3 tests) :
+rouge prouvé sur le code sans correction d'`operation.rs` (hook seul en
+place) — aucune question posée + `"sautes":1` code 0 (test 1), code 0 au lieu
+de 3 (test 2), code 0 au lieu de 1 (test 3) ; vert après correction, 16/16
+puis suite complète verte.
+
 ## Fichiers modifiés
 
 - `moteur/src/main.rs` : validation des arguments (code 64) avant le refus
