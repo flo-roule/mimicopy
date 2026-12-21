@@ -164,6 +164,25 @@ pipeline complet vert. Choix documentés, preuves rouge/vert et point hors
 lot (`--limite` accepté en mode `verifier` sans effet — fix séparé prévu) :
 `plan-lot7-compteurs-ui.md`.
 
+## Lot 8 — Validation de configuration dans l'extension Nautilus
+
+**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
+non commité à dessein). Effort : M. Source unique de vérité : l'extension
+import `cs_noyau` depuis le dossier lib déduit de PROGRAMME
+(`~/.local/bin/mimicopy` → `~/.local/lib/mimicopy`, calqué sur BIN/LIB de
+installer.sh) et réutilise `charger_config()` — favoris relatifs filtrés et
+interrupteurs stricts identiques à l'app. Repli obligatoire sans crash de
+Nautilus : lecture brute (comportement dégradé d'avant le lot) si le noyau est
+absent, cassé ou défaillant ; menus toujours conditionnés à la présence du
+programme exécutable. Logique du menu extraite en fonction pure
+`specs_fichiers()` ; tests sans Nautilus réel via un faux `gi.repository` et
+un harnais en sous-processus (mécanisme d'import réel, absence d'effet de bord
+à l'import vérifiée par instantané). Points signalés pour la revue : repli brut
+qui honore encore les valeurs non validées, journalisation stderr de
+`charger_config()` dans le processus Nautilus, pas de repli `shutil.which`
+comme cs_icone.py. Détail, limites de testabilité et journal :
+`plan-lot8-nautilus-config.md`.
+
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
@@ -173,3 +192,4 @@ lot (`--limite` accepté en mode `verifier` sans effet — fix séparé prévu) 
 - [ ] Lot 5 terminé, vérifié et revu à froid.
 - [ ] Lot 6 terminé, vérifié et revu à froid.
 - [ ] Lot 7 terminé, vérifié et revu à froid.
+- [ ] Lot 8 terminé, vérifié et revu à froid.

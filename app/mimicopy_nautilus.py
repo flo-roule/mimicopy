@@ -4,6 +4,7 @@
 import json
 import os
 import subprocess
+import sys
 from urllib.parse import unquote, urlparse
 
 from gi.repository import GObject, Nautilus
@@ -13,13 +14,110 @@ CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~
                       "mimicopy", "config.json")
 
 
-def config():
+def dossier_lib():
+    """Dossier où installer.sh installe cs_noyau.py, déduit de PROGRAMME.
+
+    installer.sh pose le lanceur dans ~/.local/bin (BIN) et le noyau dans
+    ~/.local/lib/mimicopy (LIB), sans tenir compte de XDG_DATA_HOME : le
+    dossier lib est donc « lib/mimicopy » sous la racine de PROGRAMME. Le
+    déduire de PROGRAMME plutôt que le recoder garde l'extension cohérente
+    avec l'installateur si l'un de ces chemins change.
+    """
+    return os.path.join(os.path.dirname(os.path.dirname(PROGRAMME)), "lib", "mimicopy")
+
+
+# Lot 8 — source unique de vérité pour la configuration : l'extension importe
+# cs_noyau (installé dans le dossier lib) et réutilise charger_config(), comme
+# l'app et l'icône. cs_noyau n'importe pas GTK et n'a aucun effet de bord à
+# l'import (lot 3.1 : migrer() n'est appelée qu'au démarrage de l'app et de
+# l'icône, jamais à l'import). _NOYAU : None = pas encore tenté, False = absent
+# ou en échec (l'échec est mis en cache : installer.sh relance Nautilus après
+# une installation, et cela évite de retenter un import voué à l'échec à chaque
+# clic droit), module sinon.
+_NOYAU = None
+
+
+def noyau():
+    """Importe cs_noyau depuis le dossier lib, une seule fois.
+
+    Repli obligatoire : Nautilus ne doit jamais crasher — si le noyau est
+    absent (app non installée) ou si l'import échoue, renvoie None et les
+    menus se dégradent (lecture brute, cf. config()).
+    """
+    global _NOYAU
+    if _NOYAU is None:
+        lib = dossier_lib()
+        sys.path.insert(0, lib)
+        try:
+            import cs_noyau
+            _NOYAU = cs_noyau
+        except Exception as e:
+            # Nautilus ne doit jamais crasher, mais l'échec doit rester
+            # diagnosable (revue lot 8) : sans trace, un cs_noyau cassé
+            # laisserait les menus en mode non validé sans aucun indice.
+            print(f"mimicopy (Nautilus) : import de cs_noyau impossible : {e!r}",
+                  file=sys.stderr)
+            _NOYAU = False
+        finally:
+            sys.path.remove(lib)
+    return _NOYAU or None
+
+
+def _config_brute():
+    """Repli quand cs_noyau est introuvable : lecture brute de config.json,
+    sans validation (comportement dégradé d'avant le lot 8)."""
     try:
         with open(CONFIG, encoding="utf-8") as f:
             c = json.load(f)
         return c if isinstance(c, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def config():
+    """Configuration validée par cs_noyau.charger_config (lot 8) : mêmes
+    favoris filtrés et interrupteurs stricts que l'app. Repli sur la lecture
+    brute si le noyau est absent ou défaillant — Nautilus ne doit jamais
+    crasher. Relue à chaque construction de menu, comme avant."""
+    n = noyau()
+    if n:
+        try:
+            return n.charger_config()
+        except Exception:
+            n = None  # noyau défaillant : repli sur la lecture brute
+    return _config_brute()
+
+
+def specs_fichiers(cfg, ps, executable, dossier):
+    """Logique du menu clic droit sur des fichiers (lot 8), en fonction pure :
+    testable sans Nautilus. Renvoie une liste de specs, chacune étant
+      (« vers », nom, texte, aide, mode, extra, favoris) : action « … vers »
+      avec sous-menu des favoris ;
+      (« item », nom, texte, aide, args) : action simple.
+    Liste vide si rien ne doit s'afficher (sélection sans chemin local ou
+    programme non exécutable). « dossier » vaut True pour une sélection
+    unique qui est un dossier (action miroir)."""
+    if not ps or not executable:
+        return []
+    # En repli (config brute) les favoris ne sont pas validés : on filtre au
+    # moins les non-chaînes. Avec cs_noyau, charger_config() a déjà filtré
+    # (chaînes non vides, chemins absolus).
+    fav = [f for f in cfg.get("favoris", []) if isinstance(f, str)]
+    specs = [
+        ("vers", "copier", "Copie sécurisée vers",
+         "Copie avec vérification par empreinte", "copier", (), fav),
+        ("vers", "deplacer", "Déplacement sécurisé vers",
+         "L'original n'est supprimé qu'après vérification de la copie", "deplacer", (), fav),
+    ]
+    if dossier:
+        specs.append(("vers", "miroir", "Synchroniser en miroir vers",
+                      "Copie, puis propose de supprimer de la destination ce qui n'existe plus ici",
+                      "copier", ("--miroir",), fav))
+    if cfg.get("menu_verifier", True):
+        specs.append(("item", "verifier", "Vérifier l'intégrité",
+                      "Recalcule les empreintes enregistrées lors de la copie",
+                      ("verifier", "--", *ps)))
+    return specs
 
 
 def lancer(*args):
@@ -61,26 +159,23 @@ class Mimicopy(GObject.GObject, Nautilus.MenuProvider):
         sous.append_item(self._item(f"{nom}::choisir", "Choisir un dossier…", "", mode, *extra, "--", *ps))
         return parent
 
+    def _rendre(self, spec, ps):
+        """Traduit une spec de specs_fichiers() en MenuItem Nautilus."""
+        if spec[0] == "vers":
+            _, nom, texte, aide, mode, extra, fav = spec
+            return self._vers(nom, texte, aide, mode, ps, fav, extra=extra)
+        _, nom, texte, aide, args = spec
+        return self._item(nom, texte, aide, *args)
+
     # Nautilus 43+ : get_file_items(files) ; avant : get_file_items(window, files)
     def get_file_items(self, *args):
         ps = chemins(args[-1])
-        if not ps or not os.access(PROGRAMME, os.X_OK):
+        executable = os.access(PROGRAMME, os.X_OK)
+        if not ps or not executable:
             return []
-        cfg = config()
-        fav = [f for f in cfg.get("favoris", []) if isinstance(f, str)]
-        items = [
-            self._vers("copier", "Copie sécurisée vers", "Copie avec vérification par empreinte", "copier", ps, fav),
-            self._vers("deplacer", "Déplacement sécurisé vers",
-                       "L'original n'est supprimé qu'après vérification de la copie", "deplacer", ps, fav),
-        ]
-        if len(ps) == 1 and os.path.isdir(ps[0]):
-            items.append(self._vers("miroir", "Synchroniser en miroir vers",
-                                    "Copie, puis propose de supprimer de la destination ce qui n'existe plus ici",
-                                    "copier", ps, fav, extra=("--miroir",)))
-        if cfg.get("menu_verifier", True):
-            items.append(self._item("verifier", "Vérifier l'intégrité",
-                                    "Recalcule les empreintes enregistrées lors de la copie", "verifier", "--", *ps))
-        return items
+        dossier = len(ps) == 1 and os.path.isdir(ps[0])
+        specs = specs_fichiers(config(), ps, executable, dossier)
+        return [self._rendre(spec, ps) for spec in specs]
 
     def get_background_items(self, *args):
         dossier = chemin(args[-1]) if args else None
