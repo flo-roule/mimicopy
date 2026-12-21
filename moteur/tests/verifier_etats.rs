@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 extern "C" {
     fn setxattr(
@@ -1050,5 +1050,63 @@ fn progression_compte_aussi_les_erreurs_de_planification_dans_les_erreurs() {
         Some(1),
         "journal :\n{}",
         journal_lignes.join("\n")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// FIX SÉPARÉ (commit distinct du lot 7) — --limite appliqué en mode verifier.
+// --limite était accepté en mode verifier (aide de main.rs sans restriction
+// de mode, cs_noyau la passe pour tous les modes) mais sans effet :
+// etat.changer_limite(cfg.limite) n'était appelé que dans executer().
+// ---------------------------------------------------------------------------
+
+#[test]
+fn limite_de_debit_appliquee_en_mode_verifier() {
+    // Plancher temporel non flaky : 4 Mio relus à 2 Mio/s prennent ~2 s ;
+    // on exige AU MOINS 1,6 s (marge 80 %) — sous charge ça prend plus
+    // long, jamais moins. À comparer avec le quasi-instantané sans limite.
+    let bac = BacASable::nouveau("limite-verifier");
+    if !attributs_supportes(&bac) {
+        eprintln!("test ignoré : le système de fichiers ne garde pas les attributs étendus");
+        return;
+    }
+    let gros = copie(&bac, "gros.bin", &vec![b'g'; 4 * 1024 * 1024]);
+
+    // Non-régression : sans --limite, la vérification reste rapide et ok.
+    let debut = Instant::now();
+    let libre = verifier(&bac, "limite-libre", &[&gros]);
+    let sans_limite = debut.elapsed();
+    assert_eq!(
+        libre.status.code(),
+        Some(0),
+        "la vérification sans limite doit réussir : {}",
+        journal(&libre)
+    );
+
+    let debut = Instant::now();
+    let limite = verifier_args(&bac, "limite-2mio", &["--limite", "2097152"], &[&gros]);
+    let avec_limite = debut.elapsed();
+    assert_eq!(
+        limite.status.code(),
+        Some(0),
+        "la vérification limitée doit réussir : {}",
+        journal(&limite)
+    );
+    assert_eq!(
+        resultat_final(&limite).as_deref(),
+        Some("ok"),
+        "{}",
+        journal(&limite)
+    );
+    assert!(
+        avec_limite.as_secs_f64() >= 1.6,
+        "4 Mio à 2 Mio/s doivent prendre au moins ~1,6 s (marge 80 %) : {:.2} s",
+        avec_limite.as_secs_f64()
+    );
+    assert!(
+        avec_limite > sans_limite,
+        "la vérification limitée ({:.2} s) doit être plus lente que la libre ({:.2} s)",
+        avec_limite.as_secs_f64(),
+        sans_limite.as_secs_f64()
     );
 }

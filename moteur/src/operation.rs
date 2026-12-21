@@ -2563,6 +2563,12 @@ fn verifier(cfg: Config) -> i32 {
     }
     let attendus_cles: Vec<PathBuf> = attendus.keys().cloned().collect();
     let etat = Etat::new(cfg.fils.max(1));
+    // Fix séparé (post lot 7, commit distinct) : --limite était accepté en
+    // mode verifier (aide de main.rs sans restriction de mode, cs_noyau la
+    // passe pour tous les modes) mais jamais appliqué — changer_limite
+    // n'était appelé que dans executer(). Aligné sur executer(), au même
+    // endroit logique (juste après Etat::new).
+    etat.changer_limite(cfg.limite);
     if let Some(avertissement) = avertissement_attendu {
         etat.remarque(avertissement);
     }
