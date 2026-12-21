@@ -49,9 +49,10 @@ conditionné à la présence du programme) reste correct.
       `gi.repository` (tests/gi_factice.py) + harnais en sous-processus
       (tests/harness_nautilus.py) ; limites documentées dans le docstring
       de tests/test_nautilus.py.
-- [ ] `tools/check.sh` complet vert (bandit/semgrep sur le nouveau code
+- [x] `tools/check.sh` complet vert (bandit/semgrep sur le nouveau code
       d'import) ; revue à froid. — pipeline vert à la date d'implémentation
-      (voir journal) ; la revue à froid reste à faire.
+      (voir journal) ; revue à froid effectuée (revue 8), lot commité dans
+      `943f2e3`.
 - [x] Plan coché + journal ; courte section dans `docs/plan-robustesse.md`.
 
 ## Constat de réalisation (implémenteur)
@@ -123,10 +124,9 @@ d'avant lot 8, pas de crash.
 
 ## Journal
 
-- [ ] Lot 8 terminé, vérifié, revu à froid et commité.
-- Implémentation et vérifications faites (non commité, en attente de revue
-  à froid) : 111 tests Python verts (29 nouveaux), ruff, py_compile sur
-  l'extension, bandit et semgrep verts sur le nouveau code (le `except
-  Exception: pass` initial de `config()` déclenchait B110 — restructuré),
-  `tools/check.sh` complet vert. Revu à froid et commit restent à la
-  charge de l'agent principal.
+- [x] Lot 8 terminé, vérifié, revu à froid et commité (`943f2e3`).
+- Implémentation et vérifications faites : 111 tests Python verts (29
+  nouveaux), ruff, py_compile sur l'extension, bandit et semgrep verts sur
+  le nouveau code (le `except Exception: pass` initial de `config()`
+  déclenchait B110 — restructuré), `tools/check.sh` complet vert. Revu à
+  froid (revue 8, retouche stderr incluse) et commité dans `943f2e3`.

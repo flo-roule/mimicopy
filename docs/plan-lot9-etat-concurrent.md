@@ -30,8 +30,8 @@ mélanger, puis un `os.replace` publie ce mélange dans `ETAT` : l'icône
       (ex. conserver le dernier état valide en cas de JSON invalide) —
       décider et documenter, ne pas refaire l'icône.
 - [x] Plan coché + journal ; courte section dans `docs/plan-robustesse.md`.
-- [ ] Pipeline complet vert ; revue à froid. (Pipeline vert ; revue à
-      froid à la charge de l'agent principal.)
+- [x] Pipeline complet vert ; revue à froid. (Pipeline vert ; revue à
+      froid effectuée — revue 9 —, lot commité dans `372c422`.)
 
 ## Analyse des chemins d'appel (faite AVANT le correctif)
 
@@ -131,7 +131,7 @@ n'est pas refaite.
 - `ruff check app/ tests/` vert ; `tools/check.sh` complet vert
   (build Rust, tests Rust/Python, clippy, ruff, bandit, cargo-audit,
   gitleaks, semgrep, fmt, intégration, garde-fou HOME).
-- Non commité : revue à froid puis commit à la charge de l'agent principal.
+- Revu à froid (revue 9) puis commité dans `372c422`.
 
 Fichiers modifiés : `app/cs_noyau.py` (verrou `_VERROU_ETAT` +
 `ecrire_etat` sérialisée), `tests/test_noyau.py` (classe
@@ -141,12 +141,11 @@ Fichiers modifiés : `app/cs_noyau.py` (verrou `_VERROU_ETAT` +
 
 ## Journal
 
-- [ ] Lot 9 terminé, vérifié, revu à froid et commité.
-- Implémentation et vérifications faites (non commité, en attente de revue
-  à froid) : analyse des chemins d'appel documentée ci-dessus, verrou
-  feuille `_VERROU_ETAT` (aucun deadlock possible), OSError toujours
-  avalées, décision cs_icone documentée (pas de durcissement), rouge
-  déterministe blanc-boîte 3/3 + boîte noire 10/10 sur l'ancien code
-  (limites honnêtes documentées), 114 tests verts, concurrence relancée
-  5×, ruff et `tools/check.sh` complet verts. Revu à froid et commit
-  restent à la charge de l'agent principal.
+- [x] Lot 9 terminé, vérifié, revu à froid et commité (`372c422`).
+- Implémentation et vérifications faites : analyse des chemins d'appel
+  documentée ci-dessus, verrou feuille `_VERROU_ETAT` (aucun deadlock
+  possible), OSError toujours avalées, décision cs_icone documentée (pas de
+  durcissement), rouge déterministe blanc-boîte 3/3 + boîte noire 10/10 sur
+  l'ancien code (limites honnêtes documentées), 114 tests verts,
+  concurrence relancée 5×, ruff et `tools/check.sh` complet verts. Revu à
+  froid (revue 9) et commité dans `372c422`.

@@ -105,9 +105,7 @@ Limites restantes :
 
 ## Lot 4 — Verrou interprocessus
 
-**Statut : terminé** (implémentation et vérifications vertes, y compris
-`tools/check.sh` complet ; la revue à froid et le commit restent à la charge
-de l'agent principal — case du journal laissée décochée à cet effet).
+**Statut : terminé, vérifié, revu à froid et commité** (`36c17eb`).
 Effort : L. Conception validée par l'utilisateur :
 verrou par destination (flock, zero dépendance via extern "C"), copie/déplacement
 en exclusif, verifier en partagé, attente visible et annulable. Critères et
@@ -116,8 +114,8 @@ choix de conception et questions ouvertes pour la revue).
 
 ## Lot 5 — Notes de version dans l'application
 
-**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
-non commité à dessein). Effort : M. Conception validée par l'utilisateur :
+**Statut : terminé, vérifié, revu à froid et commité** (`78669e6`).
+Effort : M. Conception validée par l'utilisateur :
 fenêtre dédiée « Notes de version » + fenêtre « À propos » enrichie (bouton
 « Voir les nouveautés »), pas d'affichage automatique ; entrée du menu de
 l'icône et commande `mimicopy --notes-version`. Source : `docs/versions.md`
@@ -126,8 +124,8 @@ Critères, format du fichier et journal : `plan-lot5-notes-version.md`.
 
 ## Lot 6 — Éliminer les derniers silencieux
 
-**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
-non commité à dessein). Effort : M. Deux volets, continuité des lots 2.1/2.2/2.6
+**Statut : terminé, vérifié, revu à froid et commité** (`bb06926`).
+Effort : M. Deux volets, continuité des lots 2.1/2.2/2.6
 (même mécanisme `erreur_planification`) :
 A. refus explicite des valeurs `--conflit` / `--conflit-different` invalides
 (code 64 dans `main.rs`, tous modes, y compris chaque partie des formes
@@ -147,8 +145,9 @@ uid 0 sur les tests chmod, `rust-version = "1.82"` déclaré dans
 
 ## Lot 7 — Aligner les compteurs UI sur le code de retour
 
-**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
-non commité à dessein). Effort : M. Choix validé par l'utilisateur :
+**Statut : terminé, vérifié, revu à froid et commité** (`4bff248`, fix
+séparé `9fbf923`).
+Effort : M. Choix validé par l'utilisateur :
 `modifie` et `sans_empreinte` sont comptés comme erreurs dans l'UI
 (surlignage via `ETATS_ECHEC`, filtre « Seulement les problèmes », ligne
 « Erreurs » de la progression, compteurs `echecs` de l'événement `fin` et de
@@ -166,8 +165,8 @@ lot (`--limite` accepté en mode `verifier` sans effet — fix séparé prévu) 
 
 ## Lot 8 — Validation de configuration dans l'extension Nautilus
 
-**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
-non commité à dessein). Effort : M. Source unique de vérité : l'extension
+**Statut : terminé, vérifié, revu à froid et commité** (`943f2e3`).
+Effort : M. Source unique de vérité : l'extension
 import `cs_noyau` depuis le dossier lib déduit de PROGRAMME
 (`~/.local/bin/mimicopy` → `~/.local/lib/mimicopy`, calqué sur BIN/LIB de
 installer.sh) et réutilise `charger_config()` — favoris relatifs filtrés et
@@ -185,8 +184,8 @@ comme cs_icone.py. Détail, limites de testabilité et journal :
 
 ## Lot 9 — Sérialiser les écritures d'état (etat.json)
 
-**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
-non commité à dessein). Effort : S. Bug préexistant signalé en revue du lot
+**Statut : terminé, vérifié, revu à froid et commité** (`372c422`).
+Effort : S. Bug préexistant signalé en revue du lot
 2.4 : `ecrire_etat()` écrivait dans `ETAT + ".tmp"` puis `os.replace`, appelé
 concurremment par le fil de travail (listener `suivi` sur chaque `progres`)
 et le fil UI (`File.ajouter` via `_changement`) → `.tmp` partagé mélangeable,
@@ -252,10 +251,10 @@ README mis à jour.
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
 - [x] Lot 2 terminé, vérifié et revu à froid (6 sous-lots, chacun revu à froid).
 - [x] Lot 3 terminé, vérifié et revu à froid (4 sous-lots, chacun revu à froid).
-- [ ] Lot 4 terminé, vérifié et revu à froid.
-- [ ] Lot 5 terminé, vérifié et revu à froid.
-- [ ] Lot 6 terminé, vérifié et revu à froid.
-- [ ] Lot 7 terminé, vérifié et revu à froid.
-- [ ] Lot 8 terminé, vérifié et revu à froid.
-- [ ] Lot 9 terminé, vérifié et revu à froid.
+- [x] Lot 4 terminé, vérifié et revu à froid.
+- [x] Lot 5 terminé, vérifié et revu à froid.
+- [x] Lot 6 terminé, vérifié et revu à froid.
+- [x] Lot 7 terminé, vérifié et revu à froid.
+- [x] Lot 8 terminé, vérifié et revu à froid.
+- [x] Lot 9 terminé, vérifié et revu à froid.
 - [x] Lot 10 terminé, vérifié, revu à froid et commité.

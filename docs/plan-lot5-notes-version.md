@@ -49,16 +49,15 @@ version, dans l'application.
 - [x] Tests Python unitaires du parsing (nouveau fichier ou extension de
       `tests/test_noyau.py`) : nominal, fichier absent, contenu invalide,
       tri des versions.
-- [ ] `tools/check.sh` complet vert ; README documente l'accès aux notes ;
-      revue à froid effectuée. (check.sh vert et README à jour au moment de
-      la livraison du lot ; la revue à froid reste à la charge de l'agent
-      principal — case laissée décochée à cet effet, cf. journal.)
+- [x] `tools/check.sh` complet vert ; README documente l'accès aux notes ;
+      revue à froid effectuée. (check.sh vert et README à jour ; revue à
+      froid effectuée, lot commité dans `78669e6`.)
 
 ## Journal
 
 - [x] Cadrage commité.
-- [ ] Lot 5 terminé, vérifié, revu à froid et commité.
-- Lot 5 implémenté et vérifié (non commité à dessein) : 69 tests unitaires
+- [x] Lot 5 terminé, vérifié, revu à froid et commité (`78669e6`).
+- Lot 5 implémenté et vérifié (commité dans `78669e6`) : 69 tests unitaires
   Python verts (dont 18 nouveaux tests de parsing dans `tests/test_notes.py`
   et 1 test installateur versions.md installé/retiré), `ruff check app/ tests/`
   vert, `py_compile` OK sur les trois modules, `bash -n installer.sh` OK,
@@ -72,7 +71,7 @@ version, dans l'application.
   fenêtre dédiée (`FenetreAPropos`) plutôt que `Gtk.AboutDialog`, qui ne permet
   pas d'y ajouter un bouton ; (b) la section 2.2 mentionne aussi le
   lot 5 lui-même (notes de version), en plus des lots 2/3/4 listés.
-- Retouches de revue (arbitrées par l'agent principal, non commitées) :
+- Retouches de revue (arbitrées par l'agent principal, commitées dans `78669e6`) :
   - **Licence** : la régression d'accès au texte complet (l'ancien
     `Gtk.AboutDialog` via `set_license_type`) est corrigée — `installer.sh`
     installe le `LICENSE` de la racine dans `$LIB/LICENSE` (retiré à la

@@ -64,7 +64,8 @@ incrémente désormais aussi `etat.erreurs`.
       ci-dessous), verts après correctifs.
 - [x] `docs/plan-lot7-compteurs-ui.md` (présent fichier) coché + journal ;
       courte section dans `docs/plan-robustesse.md`.
-- [ ] Pipeline complet vert ; revue à froid.
+- [x] Pipeline complet vert ; revue à froid effectuée (revue 7) ; lot commité
+      dans `4bff248`.
 
 ## Choix documentés
 
@@ -158,4 +159,5 @@ réservation par canonicalisation d'un lien préexistant).
 
 ## Journal
 
-- [ ] Lot 7 terminé, vérifié, revu à froid et commité.
+- [x] Lot 7 terminé, vérifié, revu à froid et commité (`4bff248` ; fix
+      séparé `--limite` en mode `verifier` : `9fbf923`).

@@ -184,12 +184,11 @@ journal).
 ## Journal
 
 - [x] Lot 6 implémenté et vérifié (tests rouge/vert, clippy, fmt, unittest
-      Python, ruff, `tools/check.sh` complet) — en attente de revue à froid
-      et de commit par l'agent principal (case laissée décochée à cet effet
-      dans `plan-robustesse.md`).
+      Python, ruff, `tools/check.sh` complet) — revu à froid (revue 6) puis
+      commité dans `bb06926`.
 - [x] Retouche de revue appliquée et revérifiée (trou « demander:* » refusé
       code 64 avec preuves rouge/vert ; garde-fou uid 0 sur les tests chmod ;
       `rust-version = "1.82"` dans Cargo.toml) : cargo test complet ×2,
       clippy --all-targets, fmt --check, unittest + ruff, `tools/check.sh`
-      complet — tous verts. Toujours non commité.
-- [ ] Lot 6 terminé, vérifié, revu à froid et commité.
+      complet — tous verts. Retouche incluse dans le commit `bb06926`.
+- [x] Lot 6 terminé, vérifié, revu à froid et commité (`bb06926`).
