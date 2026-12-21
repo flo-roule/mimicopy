@@ -9,7 +9,9 @@ Permettre de voir ce qu'une opération **aurait** faite sans rien écrire :
 aucune création, modification ou suppression de fichier (destination,
 backups `.mimicopy-backup-*`, temporaires), aucune écriture d'état ou
 d'historique. Les actions qui auraient été entreprises sont émises en
-JSON Lines. Le code de retour reflète ce que le mode réel aurait produit.
+JSON Lines. Le code de retour reflète ce que le mode réel aurait produit
+**pour tout échec détectable sans écrire** (une simulation suppose que les
+écritures réussiraient — voir choix 6).
 
 ## Choix de cadrage proposés (à valider)
 
@@ -30,10 +32,16 @@ JSON Lines. Le code de retour reflète ce que le mode réel aurait produit.
 5. **Sortie** : flux d'événements JSON existant inchangé, **plus un
    événement `action` par opération qui aurait été faite** (type :
    copier / supprimer-source / renommer / supprimer-miroir /
-   restaurer-backup / supprimer-backup, chemins source et destination,
-   empreinte le cas échéant). Résumé final identique au mode réel.
-6. **Code de retour** : **identique** au mode réel sur les mêmes entrées
-   (une simulation qui aurait échoué retourne le même code non nul).
+   restaurer-backup / supprimer-backup / ecrire-empreintes — ce dernier
+   ajouté par arbitrage de revue du lot D1 pour `--fichier-empreintes`,
+   chemins source et destination, empreinte le cas échéant). Résumé
+   final identique au mode réel.
+6. **Code de retour** : **identique** au mode réel **pour tout échec
+   détectable sans écrire** ; une simulation suppose que les écritures
+   réussiraient — permissions en écriture, disque plein et stockage
+   défaillant ne sont pas détectés (limite physique de tout dry-run,
+   constatée en revue du lot D1 : destination en lecture seule →
+   simulation code 0, réel code 1).
 7. **Côté application (lot D2)** : tâche « simulation » dans la file
    d'attente avec affichage distinct, questions posées via les dialogues
    existants, **aucun enregistrement dans l'historique** ni dans
@@ -41,6 +49,15 @@ JSON Lines. Le code de retour reflète ce que le mode réel aurait produit.
 8. **Backups orphelins en simulation** : la question est posée, les
    actions (restauration/suppression) sont émises comme « aurait fait »,
    rien n'est exécuté.
+9. **Combinaisons sans objet refusées explicitement** (arbitrage de
+   revue du lot D1) : `--attendu --simulation` est refusé (code 64)
+   alors que le mode réel l'ignore silencieusement hors `verifier` —
+   dérogation assumée au principe « mêmes entrées → même code », au nom
+   de la défense en profondeur (leçon `--limite` du lot 7) ; un script
+   passant `--attendu` hors `verifier` cassera en simulation avec une
+   erreur d'usage. Le comportement du mode réel est inchangé (hors
+   périmètre du lot D1). `verifier --simulation` est refusé (code 64,
+   choix 2) ; `--liste --simulation` reste accepté.
 
 ## Critères d'acceptation (testables)
 
@@ -51,10 +68,14 @@ JSON Lines. Le code de retour reflète ce que le mode réel aurait produit.
 - CA2 : la sortie contient un événement `action` par opération qui
   aurait été faite, avec les chemins exacts (y compris renommages en
   cas de conflit « renommer » et suppressions en miroir).
-- CA3 : code de retour identique entre `--simulation` et mode réel sur
-  les mêmes entrées : cas nominal, source absente, destination
-  inutilisable, corruption détectée, conflit avec chaque politique
-  (`ignorer`, `ecraser`, `renommer`, `demander`).
+- CA3 : code de retour identique entre `--simulation` et mode réel
+  **pour tout échec détectable sans écrire** : cas nominal, source
+  absente, destination racine invalide (chemin inexistant ou fichier
+  régulier — détectable en lecture), corruption détectée, conflit avec
+  chaque politique (`ignorer`, `ecraser`, `renommer`, `demander`).
+  **Hors périmètre** : les échecs ne se manifestant qu'à l'écriture
+  (destination en lecture seule, disque plein, stockage défaillant) —
+  une simulation suppose que les écritures réussiraient (choix 6).
 - CA4 : aucune écriture d'état/historique côté moteur ; côté app,
   la tâche simulation n'apparaît pas dans l'historique après coup.
 - CA5 : les questions interactives sont posées en simulation et les
@@ -88,6 +109,40 @@ JSON Lines. Le code de retour reflète ce que le mode réel aurait produit.
 Chaque lot : tests rouge d'abord, pipeline `tools/check.sh` vert,
 revue à froid avant commit, commit conventionnel séparé, travail sur
 branche dédiée (celle-ci) avec PR à la fin.
+
+## Limites et arbitrages d'implémentation (lot D1, validés en revue à froid)
+
+- **Fidélité du code de retour** (choix 6, CA3) : identique pour tout
+  échec détectable sans écrire ; une simulation suppose que les
+  écritures réussiraient — permissions en écriture, disque plein,
+  stockage défaillant non détectés (divergence constatée en revue :
+  destination en lecture seule → simulation code 0, réel code 1).
+- **(a) Type `renommer`** : couvre aussi le déplacement sur le même
+  disque (rename direct source → destination), pas seulement le
+  renommage de conflit. L'application (lot D2) devra les distinguer
+  dans son rendu (le renommage de conflit porte une `empreinte`, le
+  déplacement direct non).
+- **(b) Type `copier`** : couvre aussi la création de liens symboliques
+  et l'installation d'un temporaire déjà complet (`.mimicopy-tmp`
+  identique à la source) — imparfait mais accepté ; à documenter pour
+  le rendu D2.
+- **(c) Nettoyage « dossier vide » de `deplacer` en simulation** :
+  limite théorique — `read_dir().flatten()` ignore les entrées en
+  erreur ; cas dégénéré où la simulation émettrait `supprimer-source`
+  pour un dossier que le réel n'aurait pas pu vider. Probabilité
+  négligeable, non corrigé.
+- **Actions non émises** (hors types du choix 5) : suppression du
+  temporaire périmé dans `analyser`, renommage `.echec-verification`,
+  suppressions des backups internes de sécurité (seuls les backups
+  orphelins émettent `restaurer-backup` / `supprimer-backup`).
+- **Forme de l'événement `action`** :
+  `{"t":"action","action":<type>,"source":...,"destination":...,
+  "empreinte":...}`, champs `null` si sans objet ; émis uniquement en
+  `--simulation` (garde-fou d'exécution dans le moteur : hors
+  simulation, l'émission est un no-op, le flux JSON réel est inchangé).
+  Le champ `historique` de l'événement `fin` indique en simulation le
+  chemin que le mode réel écrirait — **fichier inexistant**, ne pas le
+  lire (note pour le lot D2).
 
 ## Questions ouvertes pour l'utilisateur
 
