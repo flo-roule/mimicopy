@@ -124,6 +124,27 @@ l'icône et commande `mimicopy --notes-version`. Source : `docs/versions.md`
 installé dans `$LIB/versions.md`, parsé sans GTK dans `cs_noyau.py`.
 Critères, format du fichier et journal : `plan-lot5-notes-version.md`.
 
+## Lot 6 — Éliminer les derniers silencieux
+
+**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
+non commité à dessein). Effort : M. Deux volets, continuité des lots 2.1/2.2/2.6
+(même mécanisme `erreur_planification`) :
+A. refus explicite des valeurs `--conflit` / `--conflit-different` invalides
+(code 64 dans `main.rs`, tous modes, y compris chaque partie des formes
+combinées « intelligent:renommer » ; erreur fatale code 3 dans `executer()`
+pour la réponse stdin à la question « conflits ») — suppression des fallbacks
+silencieux « ignorer » / « renommer » ;
+B. « Non supprimé (miroir) », « comparaison miroir incomplète » et échec
+d'écriture du fichier d'empreintes passent par `erreur_planification` → code
+de retour non nul. Ne comptent pas : refus utilisateur du miroir (code 0
+conservé) et « source incomplète » (déjà couvert par `plan.incomplets`).
+Choix de conception, preuves rouge/vert et appelants Python vérifiés :
+`plan-lot6-silencieux.md`. Tests : `moteur/tests/silencieux.rs` (13 tests).
+Retouche de revue appliquée : refus code 64 des formes combinées
+« demander:* » (trou réel : dégradé silencieux sans question), garde-fou
+uid 0 sur les tests chmod, `rust-version = "1.82"` déclaré dans
+`moteur/Cargo.toml` (MSRV documenté au README, lot 3.4).
+
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
@@ -131,3 +152,4 @@ Critères, format du fichier et journal : `plan-lot5-notes-version.md`.
 - [x] Lot 3 terminé, vérifié et revu à froid (4 sous-lots, chacun revu à froid).
 - [ ] Lot 4 terminé, vérifié et revu à froid.
 - [ ] Lot 5 terminé, vérifié et revu à froid.
+- [ ] Lot 6 terminé, vérifié et revu à froid.

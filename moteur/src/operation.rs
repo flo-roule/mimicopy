@@ -24,6 +24,64 @@ pub enum Mode {
     Verifier,
 }
 
+/// Valeurs acceptées de `--conflit` (lot 6) : toute autre valeur est refusée
+/// explicitement — code 64 dans main.rs, erreur fatale dans executer() — au
+/// lieu d'être convertie silencieusement en « ignorer ».
+pub const VALEURS_CONFLIT: &[&str] = &[
+    "demander",
+    "intelligent",
+    "ignorer",
+    "recent",
+    "ecraser",
+    "renommer",
+];
+
+/// Valeurs acceptées de `--conflit-different` et de la seconde partie des
+/// formes combinées « conflit:different » (lot 6 : refus explicite de toute
+/// autre valeur, autrefois convertie silencieusement en « renommer »).
+pub const VALEURS_CONFLIT_DIFFERENT: &[&str] = &["ignorer", "recent", "ecraser", "renommer"];
+
+/// Valide une valeur de `--conflit-different`.
+pub fn valider_conflit_different(valeur: &str) -> Result<(), String> {
+    if VALEURS_CONFLIT_DIFFERENT.contains(&valeur) {
+        Ok(())
+    } else {
+        Err(format!(
+            "valeur invalide « {} » (valeurs acceptées : {})",
+            valeur,
+            VALEURS_CONFLIT_DIFFERENT.join(", ")
+        ))
+    }
+}
+
+/// Valide une valeur de `--conflit`, y compris la forme combinée
+/// « conflit:conflit_different » : CHAQUE partie est vérifiée séparément.
+/// `demander_permis` vaut faux pour une réponse à la question « conflits » :
+/// redemander n'y a pas de sens, la question vient d'être posée.
+pub fn valider_conflit(valeur: &str, demander_permis: bool) -> Result<(), String> {
+    let (conflit, different) = match valeur.split_once(':') {
+        Some((a, b)) => (a, Some(b)),
+        None => (valeur, None),
+    };
+    let conflit_ok =
+        VALEURS_CONFLIT.contains(&conflit) && (demander_permis || conflit != "demander");
+    let different_ok = different.is_none_or(|d| VALEURS_CONFLIT_DIFFERENT.contains(&d));
+    if conflit_ok && different_ok {
+        return Ok(());
+    }
+    Err(format!(
+        "valeur invalide « {} » (conflit : {}{} ; fichiers différents : {})",
+        valeur,
+        VALEURS_CONFLIT.join(", "),
+        if demander_permis {
+            ""
+        } else {
+            ", sans « demander » (réponse à la question)"
+        },
+        VALEURS_CONFLIT_DIFFERENT.join(", ")
+    ))
+}
+
 pub struct Config {
     pub mode: Mode,
     pub dest: PathBuf,
@@ -1883,24 +1941,31 @@ pub fn executer(cfg: Config) -> i32 {
         if r == "annuler" {
             annule_question = true;
             etat.annule.store(true, SeqCst);
+        } else {
+            // Lot 6 : la réponse stdin est validée (chaque partie des formes
+            // combinées) ; une valeur invalide est refusée explicitement au
+            // lieu d'être convertie silencieusement en « ignorer » par le
+            // fallback ci-dessous (supprimé).
+            if let Err(message) = valider_conflit(&r, false) {
+                return erreur_fatale(&format!("Réponse à la question « conflits » : {}", message));
+            }
+            cfg.conflit = r;
         }
-        cfg.conflit = r;
     }
     if let Some((a, b)) = cfg.conflit.clone().split_once(':') {
         cfg.conflit = a.to_string();
         cfg.conflit_different = b.to_string();
     }
-    if !matches!(
-        cfg.conflit_different.as_str(),
-        "ignorer" | "recent" | "ecraser" | "renommer"
-    ) {
-        cfg.conflit_different = "renommer".into();
+    // Lot 6 : suppression des fallbacks silencieux (cfg.conflit = "ignorer",
+    // cfg.conflit_different = "renommer"). Les arguments sont validés dans
+    // main.rs (code 64) et la réponse stdin ci-dessus ; ce filet de sécurité
+    // refuse explicitement toute valeur invalide qui parviendrait ici au lieu
+    // de la convertir silencieusement.
+    if let Err(message) = valider_conflit(&cfg.conflit, true) {
+        return erreur_fatale(&format!("Politique de conflit : {}", message));
     }
-    if !matches!(
-        cfg.conflit.as_str(),
-        "ignorer" | "recent" | "ecraser" | "renommer" | "intelligent"
-    ) {
-        cfg.conflit = "ignorer".into();
+    if let Err(message) = valider_conflit_different(&cfg.conflit_different) {
+        return erreur_fatale(&format!("Politique « fichiers différents » : {}", message));
     }
     // La réservation de premier niveau (détection de doublons et calcul des
     // noms libres) n'est PAS faite ici : elle est rejouée sur l'état frais
@@ -2278,6 +2343,14 @@ pub fn executer(cfg: Config) -> i32 {
                 .iter()
                 .any(|p| el.src.starts_with(p) || p.starts_with(&el.src))
             {
+                // Lot 6 : reste une simple remarque, délibérément. La
+                // condition ci-dessus garantit qu'un chemin de
+                // plan.incomplets est préfixe de el.src (ou l'inverse) :
+                // plan.incomplets est donc non vide et le calcul final
+                // (`!plan.incomplets.is_empty()`) fait déjà échouer le code
+                // de retour. Incrémenter erreur_planification ici
+                // dupliquerait le comptage (vérifié par miroir_incomplet.rs
+                // et le test 11 de tests/integration.sh).
                 etat.remarque(format!(
                     "Miroir ignoré, source incomplète : {}",
                     el.src.display()
@@ -2286,7 +2359,11 @@ pub fn executer(cfg: Config) -> i32 {
             }
             let mut candidats = Vec::new();
             if !collecter_miroir(ctx, &el.src, &el.dst, &mut candidats) {
-                etat.remarque(format!(
+                // Lot 6 : une comparaison incomplète signifie que des
+                // éléments n'ont pas pu être comparés — les supprimer
+                // serait hasardeux et les laisser passer inaperçu aussi :
+                // erreur explicite qui fait échouer le code de retour.
+                etat.erreur_planification(format!(
                     "Miroir ignoré, comparaison incomplète : {}",
                     el.src.display()
                 ));
@@ -2326,7 +2403,10 @@ pub fn executer(cfg: Config) -> i32 {
                     };
                     match r {
                         Ok(_) => supprimes.push(p.to_string_lossy().into_owned()),
-                        Err(x) => etat.remarque(format!(
+                        // Lot 6 : l'utilisateur a confirmé la suppression,
+                        // son échec n'est pas un refus — erreur explicite
+                        // qui fait échouer le code de retour.
+                        Err(x) => etat.erreur_planification(format!(
                             "Non supprimé (miroir) {} : {}",
                             p.display(),
                             message_io(&x)
@@ -2334,6 +2414,8 @@ pub fn executer(cfg: Config) -> i32 {
                     }
                 }
             } else {
+                // Lot 6 : refus utilisateur, informatif — ne compte PAS
+                // dans le code de retour (test miroir_refus_utilisateur).
                 etat.remarque(format!(
                     "Miroir : {} élément(s) en trop laissé(s) dans la destination",
                     a_supprimer.len()
@@ -2353,8 +2435,15 @@ pub fn executer(cfg: Config) -> i32 {
         }
         if !texte.is_empty() {
             let p = dest.join(format!("empreintes-{}.{}", ctx.cfg.id, ctx.cfg.algo.nom()));
-            if fs::write(&p, texte).is_err() {
-                etat.remarque("Le fichier d'empreintes n'a pas pu être écrit.".into());
+            // Lot 6 : l'échec d'écriture est une erreur explicite (code de
+            // retour non nul) et non une simple remarque — l'utilisateur
+            // croirait disposer d'empreintes qui n'existent pas.
+            if let Err(x) = fs::write(&p, texte) {
+                etat.erreur_planification(format!(
+                    "Le fichier d'empreintes n'a pas pu être écrit ({}) : {}",
+                    p.display(),
+                    message_io(&x)
+                ));
             }
         }
     }

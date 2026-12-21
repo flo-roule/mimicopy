@@ -12,6 +12,13 @@
 //!                           copie interrompue → reprise, copie abîmée → recopie
 //!   --conflit-different X   pour « intelligent », fichiers vraiment différents
 //!                           (ignorer|recent|ecraser|renommer, défaut : renommer)
+//!                           Toute valeur inconnue de --conflit ou
+//!                           --conflit-different est refusée (code 64), y
+//!                           compris chaque partie des formes combinées
+//!                           « intelligent:renommer » (« demander » ne prend
+//!                           pas de suffixe) ; une réponse invalide à la
+//!                           question « conflits » est une erreur fatale
+//!                           (code 3) — plus de conversion silencieuse.
 //!   --algo b2|sha256        empreinte (défaut : b2 = BLAKE2b-512)
 //!   --essais N              nouvelles copies si l'empreinte diffère (défaut : 2)
 //!   --strict                relit depuis le disque et non depuis le cache
@@ -177,6 +184,33 @@ fn main() {
     }
     if mode == Mode::Deplacer && cfg.miroir {
         sortir("--miroir est incompatible avec deplacer");
+    }
+    // Lot 6 : refus explicite des valeurs --conflit / --conflit-different
+    // invalides, y compris CHAQUE partie des formes combinées
+    // « intelligent:renommer » (auparavant converties silencieusement en
+    // « ignorer » / « renommer » dans executer()). Placé AVANT le refus
+    // « --liste + demander » (lot 2.6) : une valeur inconnue est refusée pour
+    // elle-même, quel que soit le mode ; « demander » reste une valeur
+    // valide, refusée ensuite avec --liste comme avant.
+    // Revue lot 6 (trou réel) : une forme combinée dont la première partie
+    // est « demander » est refusée — executer() ne pose la question que sur
+    // la chaîne exacte « demander », donc « demander:renommer » était dégradé
+    // silencieusement en « ignorer » sans poser la question. « demander »
+    // SEUL reste accepté (hors --liste) et pose la question comme avant.
+    if cfg
+        .conflit
+        .split_once(':')
+        .is_some_and(|(premiere, _)| premiere == "demander")
+    {
+        sortir(
+            "--conflit demander ne prend pas de suffixe ; utilisez demander seul ou intelligent:renommer",
+        );
+    }
+    if let Err(message) = operation::valider_conflit(&cfg.conflit, true) {
+        sortir(&format!("--conflit : {}", message));
+    }
+    if let Err(message) = operation::valider_conflit_different(&cfg.conflit_different) {
+        sortir(&format!("--conflit-different : {}", message));
     }
     if cfg.liste.is_some() && cfg.conflit.split(':').next() == Some("demander") {
         sortir("--conflit demander n'est pas supporté avec --liste ; utilisez ignorer, intelligent, recent, ecraser ou renommer");
