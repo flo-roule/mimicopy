@@ -149,6 +149,10 @@ def charger_config():
 
 
 def enregistrer_config(cfg):
+    # Même motif .tmp + os.replace que ecrire_etat, mais appelé uniquement
+    # du fil UI (dialogues/preferences) : pas de concurrence aujourd'hui.
+    # Si un jour un appelant hors fil UI apparaît, réutiliser _VERROU_ETAT
+    # ou un verrou dédié (point signalé en revue du lot 9).
     os.makedirs(CONFIG_DIR, exist_ok=True)
     tmp = CONFIG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -664,26 +668,51 @@ class File:
                 self._lancer_si_libre()
 
 
+# Lot 9 : sérialise les écritures d'état entre fils. ecrire_etat() est appelé
+# concurremment par le fil de travail (listener « suivi » sur chaque événement
+# progres/fin/erreur/lance, et le finally de _travailler) et par le fil UI
+# (File.ajouter/mettre_en_pause/deplacer/retirer/nettoyer via _changement).
+# Sans sérialisation, deux fils écrivent dans le MÊME ETAT + ".tmp" : le second
+# open(..., "w") tronque le fichier pendant que le premier y écrit, les
+# écritures se mélangent et os.replace publie un JSON invalide (lu par
+# cs_icone.py, qui affiche alors « Aucune copie en cours »).
+# Ordre des verrous (vérifié par lecture de tous les chemins d'appel) : aucun
+# appelant de ecrire_etat() ne tient File.verrou (dans File.ajouter, deplacer,
+# nettoyer et le finally de _travailler, _changement() est appelé APRÈS la
+# sortie du with self.verrou ; le listener suivi est invoqué depuis
+# Tache._notifier sans aucun verrou de File) ; et ecrire_etat() ne prend jamais
+# File.verrou (courante()/en_attente() lisent taches sans verrou). Ce verrou
+# est donc une feuille dans l'ordre des verrous : aucun deadlock possible.
+_VERROU_ETAT = threading.Lock()
+
+
 def ecrire_etat(file):
-    """État résumé pour l'icône de la barre du haut."""
-    try:
-        os.makedirs(os.path.dirname(ETAT), exist_ok=True)
-        c = file.courante()
-        d = {"maj": time.time(), "attente": len(file.en_attente()), "en_cours": None, "pause_file": file.en_pause}
-        if c:
-            p = c.dernier
-            d["en_cours"] = {
-                "titre": c.titre,
-                "pct": int(100 * p.get("fait", 0) / max(p.get("total", 1), 1)) if p else 0,
-                "phase": PHASES.get(p.get("phase"), "") if p else "",
-                "pause": bool(p.get("pause")) if p else False,
-            }
-        tmp = ETAT + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f)
-        os.replace(tmp, ETAT)
-    except OSError:
-        pass
+    """État résumé pour l'icône de la barre du haut.
+
+    Lot 9 : le couple écriture dans ETAT + ".tmp" + os.replace est sérialisé
+    par _VERROU_ETAT (voir le commentaire de _VERROU_ETAT). Les OSError restent
+    avalées (comportement inchangé) : une erreur d'écriture ne doit jamais
+    interrompre la file ou l'interface.
+    """
+    with _VERROU_ETAT:
+        try:
+            os.makedirs(os.path.dirname(ETAT), exist_ok=True)
+            c = file.courante()
+            d = {"maj": time.time(), "attente": len(file.en_attente()), "en_cours": None, "pause_file": file.en_pause}
+            if c:
+                p = c.dernier
+                d["en_cours"] = {
+                    "titre": c.titre,
+                    "pct": int(100 * p.get("fait", 0) / max(p.get("total", 1), 1)) if p else 0,
+                    "phase": PHASES.get(p.get("phase"), "") if p else "",
+                    "pause": bool(p.get("pause")) if p else False,
+                }
+            tmp = ETAT + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, ETAT)
+        except OSError:
+            pass
 
 
 # ------------------------------------------- reprendre, recopier, revérifier --

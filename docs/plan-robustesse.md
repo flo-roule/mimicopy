@@ -183,6 +183,34 @@ qui honore encore les valeurs non validées, journalisation stderr de
 comme cs_icone.py. Détail, limites de testabilité et journal :
 `plan-lot8-nautilus-config.md`.
 
+## Lot 9 — Sérialiser les écritures d'état (etat.json)
+
+**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
+non commité à dessein). Effort : S. Bug préexistant signalé en revue du lot
+2.4 : `ecrire_etat()` écrivait dans `ETAT + ".tmp"` puis `os.replace`, appelé
+concurremment par le fil de travail (listener `suivi` sur chaque `progres`)
+et le fil UI (`File.ajouter` via `_changement`) → `.tmp` partagé mélangeable,
+ETAT transitoirement invalide, icône affichant « Aucune copie en cours ».
+Correctif : verrou dédié `_VERROU_ETAT` dans `cs_noyau.py` autour de tout le
+corps de `ecrire_etat` — vérifié par lecture de tous les chemins d'appel
+qu'aucun n'appelle `ecrire_etat` en tenant `File.verrou` et que
+`ecrire_etat` ne prend jamais `File.verrou` : le verrou est une feuille
+dans l'ordre des verrous, aucun deadlock possible. OSError toujours avalées.
+Alternative « .tmp unique par fil » non retenue (résidus possibles, moins
+simple) ; portée intra-processus suffisante (instance unique de l'app,
+icône en lecture seule). `cs_icone.py` inchangé : avec le verrou côté
+écrivain + `os.replace` atomique, le lecteur ne voit plus jamais de JSON
+invalide ; le `except (OSError, ValueError)` existant reste en filet de
+sécurité. Honnêteté sur le rouge : test blanc-boîte déterministe (open
+espion à rendez-vous dans la section critique) rouge 3/3 sur l'ancien code ;
+test boîte noire (4 écrivains + 1 lecteur, payloads ~100 Ko) rouge 10/10
+sur cette machine mais dépendant de l'ordonnancement — documenté comme
+non déterministe en principe, la preuve déterministe repose sur le test
+blanc-boîte. Tests : `tests/test_noyau.py`
+(`TestEcritureEtatConcurrence`, 3 tests) ; 114 tests Python verts,
+concurrence relancée 5×, ruff et `tools/check.sh` complet verts. Détail,
+analyse des appels et journal : `plan-lot9-etat-concurrent.md`.
+
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
@@ -193,3 +221,4 @@ comme cs_icone.py. Détail, limites de testabilité et journal :
 - [ ] Lot 6 terminé, vérifié et revu à froid.
 - [ ] Lot 7 terminé, vérifié et revu à froid.
 - [ ] Lot 8 terminé, vérifié et revu à froid.
+- [ ] Lot 9 terminé, vérifié et revu à froid.

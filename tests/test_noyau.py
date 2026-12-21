@@ -469,6 +469,170 @@ class TestFileRobustesse(unittest.TestCase):
         self.assertTrue(changements, "sur_changement doit être notifié")
 
 
+class TestEcritureEtatConcurrence(unittest.TestCase):
+    """Lot 9 — ecrire_etat() sérialise les écritures d'état entre fils.
+
+    ETAT est redirigé vers un répertoire temporaire : rien n'est écrit sur le
+    vrai système. Deux tests complémentaires (analyse et honnêteté sur le rouge
+    dans docs/plan-lot9-etat-concurrent.md) :
+
+    - test_section_critique_jamais_partagee_entre_fils : blanc-boîte
+      déterministe. Un « open » espion injecté dans le namespace de cs_noyau
+      fait un rendez-vous entre fils à l'entrée de la section critique
+      (open du .tmp). Sur le code d'avant lot 9, les deux fils s'y
+      retrouvent concurremment à coup sûr (rouge déterministe) ; avec le
+      verrou _VERROU_ETAT, chacun y entre seul (vert).
+    - test_etat_toujours_json_valide_et_sans_tmp_residuel : boîte noire,
+      non-régression. Plusieurs fils écrivent des payloads volumineux et
+      distincts pendant qu'un fil lecteur relit ETAT en boucle. Sur l'ancien
+      code, ce test est rouge de façon NON déterministe (l'entrelacement
+      dépend de l'ordonnancement) : il ne prouve pas le bug à lui seul,
+      d'où le test blanc-boîte ci-dessus.
+    """
+
+    def setUp(self):
+        import threading
+        from unittest import mock
+
+        import cs_noyau
+
+        self.N = cs_noyau
+        self._threading = threading
+        self._mock = mock
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(cs_noyau, "ETAT", os.path.join(self._tmp.name, "etat.json"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def file_avec_charge(self, marqueur, taille=100_000):
+        """File avec une tâche en cours au titre volumineux (payload d'état)."""
+        file = self.N.File()
+        t = self.N.Tache("copier", ["/src/a"], "/dst", titre=marqueur * taille)
+        t.etat = "en_cours"
+        t.dernier = {"t": "progres", "fait": 1, "total": 2, "phase": "copie"}
+        file.taches.append(t)
+        return file
+
+    def test_section_critique_jamais_partagee_entre_fils(self):
+        """Blanc-boîte déterministe : deux fils ne doivent jamais se trouver
+        dans la section critique (open du .tmp → os.replace) en même temps.
+
+        cs_noyau ne définit pas « open » : injecter un global dans son
+        namespace masque le builtin pour ce module seul. L'open espion fait un
+        rendez-vous (barrière à 2 partis, timeout 2 s) : s'il réussit, deux
+        fils étaient dans la section critique simultanément. Avant lot 9 les
+        deux fils, relâchés ensemble par une barrière de départ, s'y
+        retrouvent à coup sûr (rouge déterministe) ; avec _VERROU_ETAT le
+        premier attend seul jusqu'au timeout (barrière cassée) et le second
+        trouve la barrière déjà cassée — vert, sans falsifier l'ordonnancement.
+        """
+        open_reel = open  # builtin capturé avant injection
+        rendez_vous = self._threading.Barrier(2)
+        depart = self._threading.Barrier(2)
+        entrelacements = []
+
+        def open_espion(*args, **kwargs):
+            try:
+                rendez_vous.wait(timeout=2.0)
+                entrelacements.append(self._threading.current_thread().name)
+            except self._threading.BrokenBarrierError:
+                pass  # seul dans la section critique : sérialisation effective
+            return open_reel(*args, **kwargs)
+
+        def ecrire(file):
+            depart.wait(timeout=5)
+            self.N.ecrire_etat(file)
+
+        fichiers = [self.file_avec_charge("A"), self.file_avec_charge("B")]
+        with self._mock.patch.object(self.N, "open", open_espion, create=True):
+            fils = [self._threading.Thread(target=ecrire, args=(f,), name=f"ecrivain-{i}")
+                    for i, f in enumerate(fichiers)]
+            for f in fils:
+                f.start()
+            for f in fils:
+                f.join(timeout=15)
+
+        self.assertFalse(any(f.is_alive() for f in fils), "les fils écrivains doivent terminer")
+        self.assertEqual(entrelacements, [],
+                         "deux fils sont entrés dans la section critique en même temps "
+                         "(écriture .tmp + os.replace non sérialisées)")
+
+    def test_etat_toujours_json_valide_et_sans_tmp_residuel(self):
+        """Boîte noire : ETAT relu en boucle par un fil lecteur pendant que
+        plusieurs fils écrivent des payloads volumineux et distincts (titres
+        différents, progression qui varie) — de quoi élargir la fenêtre
+d'entrelacement. Exigence : ETAT toujours du JSON valide, aucun .tmp résiduel.
+
+        Sur le code d'avant lot 9, ce test est rouge de manière non
+        déterministe (cela dépend de l'ordonnancement des fils) : il ne
+        constitue pas à lui seul une preuve, cf. le test blanc-boîte.
+        """
+        import json
+
+        NB_ECRIVAINS = 4
+        ITERATIONS = 25
+        fichiers = [self.file_avec_charge(chr(ord("A") + i)) for i in range(NB_ECRIVAINS)]
+        self.N.ecrire_etat(fichiers[0])  # ETAT initial valide pour le lecteur
+
+        # Barrière de départ : 4 écrivains + 1 lecteur + le fil principal.
+        depart = self._threading.Barrier(NB_ECRIVAINS + 2)
+        stop = self._threading.Event()
+        invalides = []
+        lectures = []
+
+        def ecrire(file):
+            t = file.taches[0]
+            depart.wait(timeout=10)
+            for k in range(ITERATIONS):
+                t.dernier["fait"] = k + 1  # payload différent à chaque écriture
+                self.N.ecrire_etat(file)
+
+        def lire():
+            depart.wait(timeout=10)
+            while not stop.is_set():
+                try:
+                    with open(self.N.ETAT, encoding="utf-8") as f:
+                        json.load(f)
+                    lectures.append(1)
+                except FileNotFoundError:
+                    pass  # ETAT pas encore publié
+                except ValueError as e:
+                    invalides.append(str(e))
+
+        fils = [self._threading.Thread(target=ecrire, args=(f,), name=f"ecrivain-{i}")
+                for i, f in enumerate(fichiers)]
+        lecteur = self._threading.Thread(target=lire, name="lecteur")
+        for f in fils:
+            f.start()
+        lecteur.start()
+        depart.wait(timeout=10)
+        for f in fils:
+            f.join(timeout=60)
+        stop.set()
+        lecteur.join(timeout=10)
+
+        self.assertFalse(any(f.is_alive() for f in fils), "les fils écrivains doivent terminer")
+        self.assertFalse(lecteur.is_alive(), "le fil lecteur doit terminer")
+        self.assertTrue(lectures, "le lecteur doit avoir relu ETAT au moins une fois")
+        self.assertEqual(invalides, [],
+                         "ETAT a été relu avec un JSON invalide pendant les écritures concurrentes")
+        with open(self.N.ETAT, encoding="utf-8") as f:
+            json.load(f)  # l'état final doit être du JSON valide
+        self.assertFalse(os.path.exists(self.N.ETAT + ".tmp"), "aucun .tmp résiduel")
+
+    def test_oserror_toujours_avalee(self):
+        """Lot 9 : le verrou ne change pas la gestion d'erreur — les OSError
+        restent avalées (une erreur d'écriture ne doit jamais interrompre la
+        file ou l'interface)."""
+        chemin_bloquant = os.path.join(self._tmp.name, "fichier")
+        with open(chemin_bloquant, "w", encoding="utf-8") as f:
+            f.write("x")
+        # « fichier » est un fichier, pas un dossier : makedirs échoue en OSError.
+        with self._mock.patch.object(self.N, "ETAT", os.path.join(chemin_bloquant, "etat.json")):
+            self.N.ecrire_etat(self.N.File())  # ne doit pas lever
+
+
 class TestFormatsLignes(unittest.TestCase):
     """Lot 2.5 — tache_recopier_echecs et tache_reverifier écrivent du JSON Lines.
 
