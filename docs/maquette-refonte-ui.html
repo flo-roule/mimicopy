@@ -49,6 +49,14 @@ p.sous-titre { color: var(--dim); margin: 0 0 20px; max-width: 760px; }
   border: 1px solid var(--bord);
 }
 .fenetre.etairte { width: 720px; }
+.fenetre.paysage { width: 960px; }
+.colonnes { display: flex; gap: 14px; align-items: flex-start; }
+.colonne-gauche { flex: 1.45; min-width: 0; }
+.colonne-droite { flex: 1; min-width: 0; }
+@media (max-width: 1000px) {
+  .colonnes { flex-direction: column; }
+  .fenetre.paysage { width: 100%; }
+}
 .barre-titre {
   display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--bord); background: var(--fenetre);
@@ -165,14 +173,16 @@ Données fictives réalistes. Les contrastes définitifs seront recalculés à l
 
 <!-- 1. Fenêtre principale, opération en cours -->
 <figure class="bloc">
-<figcaption>1. Fenêtre principale — opération en cours</figcaption>
-<div class="fenetre etairte">
+<figcaption>1. Fenêtre principale — opération en cours (format paysage, deux colonnes)</figcaption>
+<div class="fenetre paysage">
   <div class="barre-titre">
     <span class="icone-app petite" style="width:28px;height:28px;border-radius:8px;font-size:15px;">⧉</span>
     <span class="titre grand">Mimicopy</span>
     <span class="controles"><span>–</span><span>□</span><span>✕</span></span>
   </div>
   <div class="contenu">
+    <div class="colonnes">
+    <div class="colonne-gauche">
     <div class="carte">
       <div style="display:flex;align-items:baseline;gap:12px;">
         <div class="grow" style="flex:1;min-width:0;">
@@ -201,25 +211,34 @@ Données fictives réalistes. Les contrastes définitifs seront recalculés à l
         <button class="boutonplat">Annuler</button>
       </div>
     </div>
+    </div>
+    <div class="colonne-droite">
     <div class="liste-encadree">
       <div class="rangee" style="font-weight:700;">À suivre <span class="pastille neutre" style="margin-left:auto;">2</span></div>
       <div class="rangee"><span class="grow">Déplacement vers <code>~/Archives</code><div class="secondaire">37 fichiers — 212 Mo</div></span><span class="interrupteur" title="File en pause"></span></div>
       <div class="rangee"><span class="grow">Vérification de <code>~/Documents</code><div class="secondaire">1 204 fichiers</div></span></div>
     </div>
-    <div class="dim petit">▸ Fichiers traités (142)</div>
+    <div class="liste-encadree">
+      <div class="rangee" style="font-weight:700;">Fichiers traités <span class="pastille neutre" style="margin-left:auto;">142</span></div>
+      <div class="rangee"><span class="grow">IMG_4021.jpg<div class="secondaire">Vérifié — 4,2 Mo</div></span><span class="pastille succes">ok</span></div>
+      <div class="rangee"><span class="grow">IMG_4022.jpg<div class="secondaire">Vérifié — 3,8 Mo</div></span><span class="pastille succes">ok</span></div>
+      <div class="rangee"><span class="grow">notes.txt<div class="secondaire">Source modifiée pendant la copie</div></span><span class="pastille" style="background:var(--destructif);color:#fff;">erreur</span></div>
+    </div>
+    </div>
+    </div>
   </div>
 </div>
 </figure>
 
 <!-- 2. Fenêtre principale, état vide -->
 <figure class="bloc">
-<figcaption>2. Fenêtre principale — état vide (StatusPage)</figcaption>
-<div class="fenetre">
+<figcaption>2. Fenêtre principale — état vide (format paysage, StatusPage)</figcaption>
+<div class="fenetre paysage">
   <div class="barre-titre">
     <span class="titre grand">Mimicopy</span>
     <span class="controles"><span>–</span><span>□</span><span>✕</span></span>
   </div>
-  <div class="statut-vide">
+  <div class="statut-vide" style="padding:64px 24px;">
     <div class="icone-grande">⧉</div>
     <h2>Aucune opération en cours</h2>
     <p>Copiez ou déplacez des fichiers depuis Fichiers (clic droit), ou collez-les ici pour démarrer une copie vérifiée par empreinte.</p>

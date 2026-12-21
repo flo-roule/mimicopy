@@ -45,7 +45,11 @@ indispensable pour les autres machines, avec message clair si absente.
   %, courbe de débit, barre de progression, 10 statistiques, Pause,
   limite de débit, Annuler), bilan de fin (Ouvrir la destination,
   Recopier les échecs, Détails), « Fichiers traités », « À suivre »
-  avec pause de file.
+  avec pause de file. **Format paysage** (préférence utilisateur
+  validée le 2026-12-21) : cible ~960×560 px, disposition en deux
+  colonnes — opération en cours à gauche, « À suivre » et « Fichiers
+  traités » à droite (maquette écrans 1-2) ; le reflow 360 px
+  (CA-R4) reste exigé, les colonnes s'empilant alors verticalement.
 - Dialogues : conflits, miroir, backups orphelins (avec détail
   restaurable/supprimable/protégée par entrée), confirmation de
   suppression (Annuler par défaut, action destructive séparée).
@@ -70,8 +74,10 @@ indispensable pour les autres machines, avec message clair si absente.
 - **R3 — Fenêtre principale + Historique + Préférences** : header bar,
   carte « opération en cours », StatusPage pour l'état vide,
   statistiques en grille, groupes encadrés pour « Fichiers traités » /
-  « À suivre » ; Historique et Préférences en style Adw
-  (PreferencesGroup/PreferencesWindow). Effort : L.
+  « À suivre » ; **format paysage deux colonnes** (préférence
+  utilisateur, cf. inventaire figé et maquette écrans 1-2) ; Historique
+  et Préférences en style Adw (PreferencesGroup/PreferencesWindow).
+  Effort : L.
 - **R4 — Microcopie et finition** : traitement des « mot(s) » restants
   signalés par la revue du lot fix-ui (cs_app.py, cs_noyau.py) via les
   fonctions pluriel/accord existantes ; README et docs/versions.md ;
