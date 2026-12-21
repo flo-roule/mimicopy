@@ -687,15 +687,25 @@ class DialogueBackups(Gtk.Window):
         b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
         self.set_child(b)
         actions = N.actions_backups(q)
+        # Libellés calculés en fonction pure (N.libelles_backups, défaut UI 3 :
+        # accords en nombre « 1 sauvegarde » / « N sauvegardes »), testés sans
+        # GTK dans tests/test_noyau.py.
+        libelles = N.libelles_backups(actions)
         total = actions["total"]
         n_restaurer = actions["n_restaurer"]    # exhaustif (n_absentes)
         n_supprimer = actions["n_supprimer"]    # exhaustif (n_presentes)
         n_protegees = actions["n_protegees"]
-        b.append(lbl(f"{total} sauvegarde(s) orpheline(s) .mimicopy-backup-* "
-                     "trouvée(s) dans la destination.", "heading", wrap=True))
+        b.append(lbl(libelles["titre"], "heading", wrap=True))
         b.append(lbl("Ces fichiers restent d'une opération interrompue : ils contiennent "
                      "peut-être la seule copie d'un original.", wrap=True))
         sw = Gtk.ScrolledWindow(vexpand=True)
+        # Défaut UI 1 : sans hauteur minimale, la ScrolledWindow ne recevait que
+        # ~47 px à la taille par défaut et la ligne de détail de chaque entrée
+        # (destination + état de sécurité) était allouée sous la coupe, jamais
+        # dessinée. 240 px rend lisibles sans manipulation les 1 à 3 premières
+        # entrées (même avec de grandes polices) ; au-delà la liste défile
+        # (scrollbar verticale).
+        sw.set_min_content_height(240)
         lb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for e in (q.get("liste") or []):
             if not isinstance(e, dict):
@@ -713,34 +723,28 @@ class DialogueBackups(Gtk.Window):
                          f"caption {classe}", ellipsize=Pango.EllipsizeMode.MIDDLE))
             lb.append(r)
         if total > len(q.get("liste") or []):
-            lb.append(lbl(f"… et {total - len(q.get('liste') or [])} autre(s)", "dim-label"))
+            lb.append(lbl(f"… et {N.pluriel(total - len(q.get('liste') or []), 'autre')}",
+                          "dim-label"))
         sw.set_child(lb)
         b.append(sw)
         # Ce que chaque action fera — et ne fera pas (compteurs exhaustifs).
         if n_restaurer:
-            b.append(lbl(f"« Restaurer » installe {n_restaurer} sauvegarde(s) vers sa "
-                         "destination, uniquement si celle-ci est absente : aucun fichier "
-                         "existant n'est écrasé.", "dim-label", wrap=True))
+            b.append(lbl(libelles["restaurer"], "dim-label", wrap=True))
         if n_supprimer:
-            b.append(lbl(f"« Supprimer » (confirmation demandée) ne supprime que les "
-                         f"{n_supprimer} sauvegarde(s) dont la destination existe en fichier "
-                         "régulier. Celles dont la destination est absente (seule copie de "
-                         "l'original) ou non fichier (dossier, lien…) sont conservées, même en "
-                         "cas de suppression.", "dim-label", wrap=True))
+            b.append(lbl(libelles["supprimer"], "dim-label", wrap=True))
         if n_protegees:
-            b.append(lbl(f"{n_protegees} sauvegarde(s) protégée(s) (destination non fichier) "
-                         "ne seront touchées par aucune action.", "dim-label", wrap=True))
+            b.append(lbl(libelles["protegees"], "dim-label", wrap=True))
         bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         ignorer = Gtk.Button(label="Ignorer")
         ignorer.add_css_class("suggested-action")
         ignorer.connect("clicked", lambda *_: self.repondre("ignorer"))
         bb.append(ignorer)
         if n_restaurer:
-            restaurer = Gtk.Button(label=f"Restaurer {n_restaurer} original(aux) absent(s)")
+            restaurer = Gtk.Button(label=libelles["bouton_restaurer"])
             restaurer.connect("clicked", lambda *_: self.repondre("restaurer"))
             bb.append(restaurer)
         if n_supprimer:
-            supprimer = Gtk.Button(label=f"Supprimer {n_supprimer} sauvegarde(s)…")
+            supprimer = Gtk.Button(label=libelles["bouton_supprimer"])
             supprimer.add_css_class("destructive-action")
             # Revue 10 (F) : le clic n'envoie rien — il ouvre la confirmation.
             supprimer.connect("clicked", lambda *_: self.confirmer_suppression(n_supprimer))
@@ -784,7 +788,10 @@ class DialogueConfirmationSuppression(Gtk.Window):
     """
 
     def __init__(self, parent, n_supprimer):
-        super().__init__(title="Confirmer la suppression", transient_for=parent, modal=True)
+        # Défaut UI 4 : « Confirmer la suppression » était tronqué (« Confirmer
+        # la sup… ») dans la barre de titre à la largeur par défaut — titre
+        # raccourci, la question complète reste portée par le titre du dialogue.
+        super().__init__(title="Confirmation", transient_for=parent, modal=True)
         self.parent_dialogue = parent
         self.set_default_size(480, -1)
         b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
@@ -1382,6 +1389,10 @@ class FenetreAPropos(Gtk.ApplicationWindow):
         bb.append(fermer)
         b.append(bb)
         self.set_default_widget(nouveautes)
+        # Défaut UI 5 : le focus clavier initial allait au premier bouton
+        # (« Licence ») alors que Entrée active le bouton par défaut. Donner le
+        # focus initial au bouton par défaut pour que Entrée agisse dessus.
+        self.set_focus(nouveautes)
         fermer_sur_echap(self)
 
 

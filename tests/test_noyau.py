@@ -1219,10 +1219,100 @@ class TestBackupsOrphelins(unittest.TestCase):
             self.assertEqual(libelles["bouton_annuler"], "Annuler")
 
     def test_libelles_confirmation_suppression_forme_exacte(self):
-        libelles = self.N.libelles_confirmation_suppression(28)
-        self.assertEqual(libelles["titre"], "Supprimer définitivement 28 sauvegarde(s) ?")
-        self.assertEqual(libelles["bouton_confirmer"], "Supprimer 28 sauvegarde(s)")
-        self.assertEqual(libelles["bouton_annuler"], "Annuler")
+        for n, titre, bouton in (
+            (1, "Supprimer définitivement 1 sauvegarde ?", "Supprimer 1 sauvegarde"),
+            (2, "Supprimer définitivement 2 sauvegardes ?", "Supprimer 2 sauvegardes"),
+            (28, "Supprimer définitivement 28 sauvegardes ?", "Supprimer 28 sauvegardes"),
+        ):
+            libelles = self.N.libelles_confirmation_suppression(n)
+            self.assertEqual(libelles["titre"], titre)
+            self.assertEqual(libelles["bouton_confirmer"], bouton)
+            self.assertEqual(libelles["bouton_annuler"], "Annuler")
+
+    def test_aucun_libelle_avec_motif_parenthetique(self):
+        """Défaut UI 3 : plus de « sauvegarde(s) » / « original(aux) » dans
+        les libellés calculés, quel que soit le compte."""
+        for n in (0, 1, 2, 28):
+            for texte in self.N.libelles_confirmation_suppression(n).values():
+                self.assertNotIn("(s)", texte)
+                self.assertNotIn("(aux)", texte)
+            q = self.question([self.entree("a", absente=True, supprimable=False),
+                               self.entree("b", absente=False, supprimable=True),
+                               self.entree("c")], n=n, n_absentes=n, n_presentes=n)
+            for texte in self.N.libelles_backups(self.N.actions_backups(q)).values():
+                self.assertNotIn("(s)", texte)
+                self.assertNotIn("(aux)", texte)
+
+    # -- accords en nombre (défaut UI 3) --------------------------------------
+
+    def test_pluriel_compte(self):
+        """« 1 sauvegarde » / « N sauvegardes » (0 → singulier, usage français)."""
+        self.assertEqual(self.N.pluriel(0, "sauvegarde"), "0 sauvegarde")
+        self.assertEqual(self.N.pluriel(1, "sauvegarde"), "1 sauvegarde")
+        self.assertEqual(self.N.pluriel(2, "sauvegarde"), "2 sauvegardes")
+        self.assertEqual(self.N.pluriel(28, "sauvegarde"), "28 sauvegardes")
+        self.assertEqual(self.N.pluriel(1, "original absent", "originaux absents"),
+                         "1 original absent")
+        self.assertEqual(self.N.pluriel(2, "original absent", "originaux absents"),
+                         "2 originaux absents")
+        self.assertEqual(self.N.pluriel(3, "autre"), "3 autres")
+
+    def test_accord_sans_compte(self):
+        """Accord d'un adjectif/verbe : singulier pour 0 ou 1, pluriel sinon."""
+        self.assertEqual(self.N.accord(0, "trouvée", "trouvées"), "trouvée")
+        self.assertEqual(self.N.accord(1, "trouvée", "trouvées"), "trouvée")
+        self.assertEqual(self.N.accord(2, "trouvée", "trouvées"), "trouvées")
+        self.assertEqual(self.N.accord(1, "ne sera touchée", "ne seront touchées"),
+                         "ne sera touchée")
+        self.assertEqual(self.N.accord(5, "ne sera touchée", "ne seront touchées"),
+                         "ne seront touchées")
+
+    def test_libelles_backups_singulier(self):
+        q = self.question([self.entree("a", absente=True, supprimable=False)])
+        libelles = self.N.libelles_backups(self.N.actions_backups(q))
+        self.assertEqual(libelles["titre"],
+                         "1 sauvegarde orpheline .mimicopy-backup-* trouvée dans la destination.")
+        self.assertIn("installe 1 sauvegarde vers sa destination", libelles["restaurer"])
+        self.assertEqual(libelles["bouton_restaurer"], "Restaurer 1 original absent")
+        self.assertNotIn("supprimer", libelles)
+        self.assertNotIn("bouton_supprimer", libelles)
+        self.assertNotIn("protegees", libelles)
+
+    def test_libelles_backups_supprimable_seul(self):
+        q = self.question([self.entree("a", absente=False, supprimable=True)])
+        libelles = self.N.libelles_backups(self.N.actions_backups(q))
+        self.assertIn("ne supprime que 1 sauvegarde dont la destination existe",
+                      libelles["supprimer"])
+        self.assertEqual(libelles["bouton_supprimer"], "Supprimer 1 sauvegarde…")
+        self.assertNotIn("restaurer", libelles)
+        self.assertNotIn("protegees", libelles)
+
+    def test_libelles_backups_pluriel_et_protegee(self):
+        q = self.question([
+            self.entree("a", absente=True, supprimable=False),
+            self.entree("b", absente=False, supprimable=True),
+            self.entree("c"),  # état inconnu → protégée
+        ], n=28, n_absentes=2, n_presentes=25)
+        libelles = self.N.libelles_backups(self.N.actions_backups(q))
+        self.assertEqual(libelles["titre"],
+                         "28 sauvegardes orphelines .mimicopy-backup-* trouvées dans la destination.")
+        self.assertIn("installe 2 sauvegardes vers sa destination", libelles["restaurer"])
+        self.assertEqual(libelles["bouton_restaurer"], "Restaurer 2 originaux absents")
+        self.assertIn("ne supprime que 25 sauvegardes dont la destination existe",
+                      libelles["supprimer"])
+        self.assertEqual(libelles["bouton_supprimer"], "Supprimer 25 sauvegardes…")
+        self.assertEqual(libelles["protegees"],
+                         "1 sauvegarde protégée (destination non fichier) "
+                         "ne sera touchée par aucune action.")
+
+    def test_libelles_backups_protegees_pluriel(self):
+        q = self.question([self.entree("a"), self.entree("b")], n=2)
+        libelles = self.N.libelles_backups(self.N.actions_backups(q))
+        self.assertEqual(libelles["protegees"],
+                         "2 sauvegardes protégées (destination non fichier) "
+                         "ne seront touchées par aucune action.")
+        self.assertNotIn("restaurer", libelles)
+        self.assertNotIn("supprimer", libelles)
 
 
 if __name__ == "__main__":

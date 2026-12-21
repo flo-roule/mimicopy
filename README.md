@@ -123,6 +123,10 @@ ses fichiers : la revérification passe par l'historique.
     destination attendent (événement `attente_verrou`, annulables).
 - Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
   des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
+- À l'ouverture des fenêtres « Notes de version » et « Licence », tout le texte apparaît
+  surligné (sélection du début à la fin) : comportement GTK 4 des labels sélectionnables,
+  reproduit à l'identique avec une application témoin minimale — il n'est pas propre à
+  Mimicopy (défaut UI 2, documenté sans correction).
 
 ## Sources
 
