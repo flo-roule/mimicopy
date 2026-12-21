@@ -56,7 +56,9 @@ indispensable pour les autres machines, avec message clair si absente.
 - Fenêtres : Coller, Historique (liste + détail + filtre), Préférences,
   À propos (version, licence, nouveautés), Notes de version, Licence.
 - Défauts sûrs : Ignorer par défaut dans les dialogues de question,
-  Annuler par défaut dans la confirmation, Échap/fermeture = ignorer.
+  Annuler par défaut dans la confirmation et **dans le dialogue Conflits**
+  (changement validé par l'utilisateur en revue R1 : Entrée n'applique plus
+  la politique radio — voir « Écarts validés »), Échap/fermeture = ignorer.
 
 ## Découpage en lots proposé
 
@@ -82,6 +84,17 @@ indispensable pour les autres machines, avec message clair si absente.
   signalés par la revue du lot fix-ui (cs_app.py, cs_noyau.py) via les
   fonctions pluriel/accord existantes ; README et docs/versions.md ;
   captures finales. Effort : S.
+  Compléments signalés par la revue à froid du lot R1 :
+  - **titre de section des Notes de version non wrappé** : défilement
+    horizontal mesuré à 360 px sur FenetreNotesVersion (défaut
+    PRÉEXISTANT à R1, hors périmètre du lot) — faire wrapper le titre
+    (ou ellipser avec infobulle) pour satisfaire CA-R4 ;
+  - **re-mesure des contrastes sur d'autres accents que l'orange** :
+    la méthode de mesure reproductible (tools/mesure-contrastes.py,
+    couleurs résolues + composition alpha + formule WCAG) a été
+    validée sur orange/bleu/vert en clair et sombre pour la pastille
+    « Version installée » ; l'étendre aux autres textes colorés
+    introduits par la refonte.
 
 Chaque lot : tests d'abord si logique modifiée, pipeline
 `tools/check.sh` vert, **revue à froid**, commit conventionnel séparé,
@@ -102,6 +115,20 @@ utilisateur touchée, captures avant/après).
   codes de retour ou réponses stdin ; tests Python existants verts
   (seuls les pins de libellés validés en microcopie peuvent bouger).
 - CA-R6 : captures avant/après sur session réelle pour chaque lot.
+
+## Écarts validés (journal)
+
+- **Revue R1 — bouton par défaut de DialogueConflits** : « Annuler
+  l'opération » devient le bouton par défaut (apparence suggested +
+  default-response) au lieu de « Continuer ». Changement de comportement
+  validé par l'utilisateur en connaissance de cause : Entrée annule
+  l'opération au lieu d'appliquer la politique radio (qui peut être
+  « tout remplacer ») ; Annuler préserve les fichiers déjà vérifiés
+  (lot 1). Inchangé : le clic sur « Continuer » route toujours la
+  politique radio vers le moteur (« conflit »,<clé>[:<diff>]),
+  Échap/fermeture = annuler, garde anti-double-réponse. Preuve par
+  exécution (vraie classe + fausse tâche enregistreuse) et pins de tests
+  mis à jour en conséquence.
 
 ## Questions ouvertes pour l'utilisateur
 
