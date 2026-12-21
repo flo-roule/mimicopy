@@ -25,7 +25,11 @@ sont repris.
 - **Clic droit dans un espace vide d'un dossier** : « Coller avec Mimicopy » colle
   ce que vous avez copié (Ctrl+C) ou coupé (Ctrl+X) dans Fichiers.
 - **Icône de la barre du haut** : avancement, copies en cours, « Coller les éléments
-  copiés… », historique, préférences.
+  copiés… », historique, préférences, notes de version.
+- **Notes de version** : les évolutions version par version sont consultables dans
+  l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
+  le menu de l'icône (« Notes de version ») ou la commande `mimicopy --notes-version`.
+  La version installée y est mise en évidence.
 - **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier`).
 
 Toutes les opérations passent par une **file d'attente** et s'exécutent l'une après
@@ -81,17 +85,75 @@ ses fichiers : la revérification passe par l'historique.
 - La copie vers un dossier cloud (pCloud…) est vérifiée sur la copie locale du client,
   pas sur le serveur.
 - Après un arrêt brutal, une sauvegarde `.mimicopy-backup-*` peut rester dans le dossier.
-  Elle contient l'ancienne version ; sa restauration ou sa suppression reste manuelle.
-- Ne lancez pas deux moteurs sur les mêmes destinations. La file de l'application est
-  séquentielle, mais deux processus externes ne partagent pas de verrou commun.
+  À l'opération suivante sur ce dossier, une fois le verrou acquis et avant toute
+  écriture, le moteur les détecte et l'application demande quoi en faire :
+  **restaurer** les originaux absents (installation atomique par lien physique de la
+  sauvegarde vers sa destination, uniquement si celle-ci est absente et si la
+  sauvegarde est toujours un fichier régulier au moment de l'acte — jamais
+  d'écrasement d'un fichier existant, y compris réapparu entre-temps),
+  **supprimer** les sauvegardes dont la destination existe **en fichier régulier**
+  (après une confirmation séparée) — jamais celles dont elle est absente, dossier,
+  lien ou état indéterminé, qui peuvent être la seule copie de l'original — ou
+  **ignorer** (choix par défaut ; fermer la question = ignorer, cela n'annule jamais
+  l'opération). Un backup non restauré ou non supprimé est conservé et vous sera
+  re-proposé au run suivant. Limites : la détection ne couvre que le **premier
+  niveau** du dossier (pas de récursion) et est **sautée si le verrou n'a pas pu
+  être acquis** ; le mode « vérifier » n'est pas concerné ; un fichier créé à la
+  main dont le nom épouse exactement le motif (avec une date epoch plausible) est
+  indistinguable d'une vraie sauvegarde ; sur un système de fichiers sans liens
+  physiques (exFAT…), la restauration est abandonnée avec une remarque explicite
+  (backup conservé, opération poursuivie) plutôt que de dégrader en renommage non
+  atomique.
+- Deux moteurs se coordonnent désormais par un **verrou par destination** (flock) :
+  deux copies vers le même dossier ne s'exécutent pas en même temps — la seconde
+  attend, avec un affichage dédié dans l'interface — et une vérification attend la
+  fin d'une copie sur le même chemin (deux vérifications parallèles, elles, ne se
+  bloquent pas). Limites assumées :
+  - le verrou ne coordonne que les processus de la **même machine** ;
+  - les chevauchements **parent/enfant** ne sont pas détectés : copier vers
+    `/dest` et vérifier `/dest/fichier.txt` n'entrent pas en conflit. Cas
+    particulier : `verifier --attendu FICHIER` **sans argument** verrouille en
+    partagé les **fichiers** listés, alors que `copier` verrouille le **dossier**
+    `--vers` en exclusif — ces deux flux ne se coordonnent donc pas entre eux ;
+  - avec `--liste`, seul le dossier `--vers` est verrouillé : des destinations
+    arbitraires hors de ce dossier (chemins absolus de la liste) ne sont pas
+    coordonnées entre processus ;
+  - pendant la question « miroir » (confirmation des suppressions), le verrou
+    exclusif de la destination **reste tenu** : les autres opérations sur cette
+    destination attendent (événement `attente_verrou`, annulables).
 - Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
   des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
 
 ## Sources
 
-Le moteur (`moteur/`) est en Rust, sans aucune dépendance externe :
-`cd moteur && cargo build --release`. L'installateur le compile tout seul si le binaire
-fourni ne fonctionne pas sur votre système.
+Le moteur (`moteur/`) est en Rust, sans aucune dépendance externe.
+
+**Construction reproductible.** Rust 1.82 ou plus récent est requis : le code utilise
+`Option::is_none_or` (stabilisé en 1.82) et `std::path::absolute` (1.79), et le
+`moteur/Cargo.lock` commité est au format v4, lisible à partir de Cargo 1.78.
+(Vérifié : le build échoue avec Rust 1.78, réussit avec 1.82 et 1.100.) Commande
+exacte :
+
+```bash
+cd moteur && cargo build --release --locked
+```
+
+`--locked` interdit toute résolution de nouvelle version : le build s'appuie
+uniquement sur le `Cargo.lock` commité. Pour vérifier un binaire :
+
+```bash
+sha256sum moteur/target/release/mimicopy-moteur
+```
+
+Reconstruisez dans une seconde copie du même commit, **avec la même version de
+Rust**, et comparez les deux sommes (constaté avec rustc 1.100.1 : trois builds
+menés dans trois dossiers différents donnent le même sha256 ; deux versions de
+Rust différentes donnent des binaires différents, c'est normal). Le binaire
+distribué dans les tarballs de release (`bin/mimicopy-moteur`, non versionné dans
+git) se compare de la même façon : `sha256sum bin/mimicopy-moteur`.
+
+L'installateur compile le moteur avec cette même commande si le binaire fourni ne
+fonctionne pas sur votre système.
 
 ## Développement
 

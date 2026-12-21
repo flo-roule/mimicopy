@@ -7,8 +7,10 @@ Ce module n'importe pas GTK : il est testable seul.
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from urllib.parse import unquote, urlparse
@@ -21,11 +23,23 @@ DONNEES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/
 HISTORIQUE = os.path.join(DONNEES, "historique")
 ETAT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", NOM, "etat.json")
 LOGO = os.path.join(DOSSIER_LIB, "mimicopy-logo.png")
+VERSIONS = os.path.join(DOSSIER_LIB, "versions.md")
+LICENCE = os.path.join(DOSSIER_LIB, "LICENSE")
 VERSION = "2.1"
 
 
-def _migrer():
-    """Reprend les réglages et l'historique de la version 2.0 (« copie-securisee »)."""
+def migrer():
+    """Reprend les réglages et l'historique de la version 2.0 (« copie-securisee »).
+
+    Lot 3.1 : appelée au démarrage de l'application (cs_app.main) et de
+    l'icône (cs_icone.main), n'est plus appelée à l'import du module. Auparavant appelée en
+    tête de module, elle renommait le vrai ~/.config/copie-securisee (et
+    ~/.local/share/copie-securisee) dès qu'un processus importait cs_noyau —
+    y compris les tests (effet de bord signalé par deux revues). L'installateur
+    (installer.sh, retirer_anciennes) effectue déjà cette reprise à
+    l'installation ; cet appel est un filet de sécurité pour les mises à jour
+    sans réinstallation.
+    """
     for nouveau in (CONFIG_DIR, DONNEES):
         ancien = os.path.join(os.path.dirname(nouveau), "copie-securisee")
         if os.path.isdir(ancien) and not os.path.exists(nouveau):
@@ -33,9 +47,6 @@ def _migrer():
                 os.rename(ancien, nouveau)
             except OSError:
                 pass
-
-
-_migrer()
 
 DEFAUTS = {
     "algo": "b2",
@@ -57,6 +68,26 @@ DEFAUTS = {
     "historique_jours": 365,
 }
 
+# Référentiel de validation (lot 2.3) : les bornes sont celles de FenetrePreferences
+# dans cs_app.py, sauf la borne haute de limite = max u64 (parse::<u64>() du moteur
+# Rust, qui retombe sur 0 = illimité au-delà). attente_reseau est stocké en secondes
+# (0-240 min dans les préférences).
+BORNES = {
+    "essais": (0, 10),
+    "fils": (0, 16),
+    "limite": (0, 2**64 - 1),  # max u64, cohérence avec le type Rust du moteur
+    "attente_reseau": (0, 14400),
+    "historique_jours": (0, 3650),
+}
+CHOIX = {
+    "algo": ("b2", "sha256"),
+    "conflit": ("demander", "intelligent", "ignorer", "recent", "ecraser", "renommer"),
+    "conflit_different": ("renommer", "ignorer", "recent", "ecraser"),
+}
+INTERRUPTEURS = ("strict", "fichier_empreintes", "notifications", "fermer_si_succes",
+                 "menu_coller", "menu_verifier", "icone_au_demarrage")
+LISTES_CHAINES = ("exclusions", "favoris")
+
 
 def moteur():
     """Chemin du moteur Rust : à côté de ce fichier, sinon dans le PATH."""
@@ -68,20 +99,60 @@ def moteur():
 
 # ----------------------------------------------------------------- réglages --
 
+def _valeur_valide(cle, v):
+    """Type et bornes attendus pour la clé (référentiel : préférences, cs_app.py)."""
+    if cle in INTERRUPTEURS:
+        return isinstance(v, bool)
+    if cle in BORNES:
+        # bool est une sous-classe de int : un booléen n'est pas un entier valide
+        if isinstance(v, bool) or not isinstance(v, int):
+            return False
+        mini, maxi = BORNES[cle]
+        return mini <= v and (maxi is None or v <= maxi)
+    if cle in CHOIX:
+        return isinstance(v, str) and v in CHOIX[cle]
+    if cle in LISTES_CHAINES:
+        return isinstance(v, list)
+    return True
+
+
 def charger_config():
+    """Lit config.json, fusionne avec DEFAUTS en validant chaque clé.
+
+    Une valeur invalide (type, bornes, énumération) est remplacée par le défaut
+    et signalée sur stderr, sans crash ni réécriture du fichier. Config absente
+    ou illisible : défauts, silencieusement (comportement inchangé).
+    """
     cfg = dict(DEFAUTS)
     try:
         with open(CONFIG, encoding="utf-8") as f:
             lu = json.load(f)
         if isinstance(lu, dict):
-            cfg.update({k: v for k, v in lu.items() if k in DEFAUTS})
+            for cle, v in lu.items():
+                if cle not in DEFAUTS:
+                    continue
+                if _valeur_valide(cle, v):
+                    cfg[cle] = v
+                else:
+                    print(f"mimicopy : config : {cle} = {v!r} invalide, défaut conservé",
+                          file=sys.stderr)
     except (OSError, ValueError):
         pass
-    cfg["favoris"] = [f for f in cfg.get("favoris", []) if isinstance(f, str)]
+    # Éléments de listes : filtrés dans des listes neuves, sans jamais muter
+    # DEFAUTS (dict(DEFAUTS) est superficiel). Favoris : chaînes non vides et
+    # chemins absolus — un favori relatif serait résolu contre le répertoire
+    # courant, imprévisible selon le processus (app, icône, extension Fichiers).
+    cfg["exclusions"] = [x for x in cfg["exclusions"] if isinstance(x, str) and x.strip()]
+    cfg["favoris"] = [x for x in cfg["favoris"]
+                      if isinstance(x, str) and x.strip() and os.path.isabs(x)]
     return cfg
 
 
 def enregistrer_config(cfg):
+    # Même motif .tmp + os.replace que ecrire_etat, mais appelé uniquement
+    # du fil UI (dialogues/preferences) : pas de concurrence aujourd'hui.
+    # Si un jour un appelant hors fil UI apparaît, réutiliser _VERROU_ETAT
+    # ou un verrou dédié (point signalé en revue du lot 9).
     os.makedirs(CONFIG_DIR, exist_ok=True)
     tmp = CONFIG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -119,6 +190,92 @@ def fmt_date(t):
     return time.strftime("%d/%m/%Y %H:%M", time.localtime(t)) if t else "—"
 
 
+# --------------------------------------------------------- notes de version --
+
+_TITRE_NOTE = re.compile(r"^##\s+(.+?)\s*$")
+_NUM_VERSION = re.compile(r"^(\d+(?:\.\d+)*)")
+
+
+def _tuple_version(texte):
+    """Tuple d'entiers du numéro en tête de texte (« 2.1 » → (2, 1)), ou None."""
+    m = _NUM_VERSION.match(texte or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def analyser_notes_version(texte, version_courante=None):
+    """Analyse les notes de version (sous-ensemble markdown sobre, sans GTK).
+
+    Format (documenté dans docs/versions.md) : une section par version,
+    introduite par une ligne « ## <titre> » dont le titre commence par le
+    numéro de version (ex. « ## 2.1 » ou « ## 2.2 (en préparation) ») ; le
+    contenu suit en paragraphes et listes à puces (« - » est affiché « • »).
+    Tout ce qui précède le premier titre de version est ignoré.
+
+    Retourne une liste de dicts {"titre", "version", "contenu", "courante"}
+    triée de la plus récente à la plus ancienne (tri numérique, pas
+    alphabétique : 2.10 avant 2.9). « version » est le tuple d'entiers du
+    numéro (None si le titre n'en a pas, ces sections vont en fin de liste) ;
+    « courante » vaut True pour la section dont le numéro égale
+    version_courante (VERSION par défaut). Texte vide ou sans titre de
+    version : liste vide.
+    """
+    if version_courante is None:
+        version_courante = VERSION
+    courante = _tuple_version(version_courante)
+    sections = []
+    for ligne in (texte or "").splitlines():
+        m = _TITRE_NOTE.match(ligne)
+        if m:
+            sections.append({"titre": m.group(1), "lignes": []})
+        elif sections:
+            sections[-1]["lignes"].append(ligne)
+    notes = []
+    for s in sections:
+        version = _tuple_version(s["titre"])
+        lignes = [("• " + l[2:]) if l.startswith("- ") else l for l in s["lignes"]]
+        notes.append({
+            "titre": s["titre"],
+            "version": version,
+            "contenu": "\n".join(lignes).strip("\n"),
+            "courante": version is not None and version == courante,
+        })
+    # Tri stable : à numéro égal, l'ordre du fichier est conservé.
+    notes.sort(key=lambda n: n["version"] or (-1,), reverse=True)
+    return notes
+
+
+def charger_notes_version(chemin=None):
+    """Lit le fichier de notes de version et l'analyse (voir analyser_notes_version).
+
+    Fichier absent, illisible ou sans titre de version exploitable : liste
+    vide, sans exception (repli sobre ; l'interface affiche un message).
+    """
+    if chemin is None:
+        chemin = VERSIONS
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            texte = f.read()
+    except (OSError, UnicodeError):
+        return []
+    return analyser_notes_version(texte)
+
+
+def charger_licence(chemin=None):
+    """Texte complet de la licence (fichier LICENSE installé à côté de cs_app.py).
+
+    Fichier absent ou illisible : chaîne vide, sans exception (repli sobre ;
+    l'interface affiche un message). Le texte n'est pas embarqué dans le code :
+    il suit le fichier LICENSE de la racine du dépôt, installé par installer.sh.
+    """
+    if chemin is None:
+        chemin = LICENCE
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeError):
+        return ""
+
+
 PHASES = {
     "preparation": "Préparation",
     "copie": "Copie",
@@ -145,7 +302,12 @@ ETATS_FICHIER = {
     "garde": "différent, laissé tel quel",
 }
 
-ETATS_ECHEC = {"echec_copie", "echec_verif", "echec_nettoyage", "corrompu", "illisible"}
+# Lot 7 : « modifie » et « sans_empreinte » rejoignent les erreurs (choix
+# validé) — cohérent avec le lot 2.2 qui les fait échouer la vérification.
+# Pilote le surlignage (cs_app.py) et le filtre « Seulement les problèmes » ;
+# les libellés restent distingués dans ETATS_FICHIER.
+ETATS_ECHEC = {"echec_copie", "echec_verif", "echec_nettoyage", "corrompu", "illisible",
+               "modifie", "sans_empreinte"}
 
 
 # -------------------------------------------------------- presse-papiers --
@@ -238,6 +400,94 @@ def titre_operation(d):
 
 # ------------------------------------------------------------------ tâches --
 
+def _compteur_exhaustif(question, cle, liste):
+    """Compteur exhaustif annoncé par le moteur pour la question « backups ».
+
+    La liste de l'événement est tronquée à 100 entrées (revue 10, F) : les
+    compteurs « n », « n_absentes », « n_presentes » sont exhaustifs et
+    pilotent les libellés des boutons. Repli sur la longueur de la liste si
+    le compteur est absent, invalide (booléen, non entier, négatif) ou
+    incohérent (inférieur au nombre d'entrées correspondantes dans la liste).
+    """
+    v = question.get(cle)
+    if isinstance(v, bool) or not isinstance(v, int) or v < len(liste):
+        return len(liste)
+    return v
+
+
+def actions_backups(question):
+    """Lot 10 — décisions proposées pour la question « backups » (pure, sans GTK).
+
+    À partir de l'événement « question » q="backups" émis par le moteur
+    (sauvegardes orphelines `.mimicopy-backup-*` détectées dans la destination,
+    verrou acquis), sépare les entrées de la liste (tronquée à 100) selon
+    l'état de leur destination :
+    - « restaurer » : « absente » vrai — destination absente, le moteur
+      installera le backup vers elle (hard_link atomique), sans jamais
+      écraser une destination existante ;
+    - « supprimer » : « supprimable » vrai — destination présente en FICHIER
+      RÉGULIER, les SEULES supprimables (revue 10, A : destination dossier,
+      lien symbolique valide ou cassé, état inconnu → protégée).
+    Les règles de sécurité sont celles du moteur ; cette fonction ne fait que
+    refléter l'événement pour l'interface (libellés et boutons de
+    DialogueBackups). Une entrée sans état exploitable (clés absentes ou non
+    booléennes, entrée non dict) n'est dans AUCUNE liste : dans le doute,
+    elle est protégée (garde-fou conservé).
+
+    Retourne un dict :
+    - « restaurer » / « supprimer » : les entrées de la liste (tronquée) ;
+    - « total », « n_restaurer », « n_supprimer » : les compteurs EXHAUSTIFS
+      du moteur (« n », « n_absentes », « n_presentes ») — ce sont eux qui
+      pilotent les libellés des boutons, pas la liste tronquée (revue 10, F).
+      Sémantique (revue 10b, M2, inchangée) : « n_absentes » = restaurables
+      (destination absente), « n_presentes » = SUPPRIMABLES (destination
+      présente en fichier régulier) — le nom est conservé mais le sens est
+      celui-ci partout (moteur, app, documentation) ;
+    - « n_protegees » : total - n_restaurer - n_supprimer (destination non
+      fichier ou état indéterminé), borné à >= 0.
+    """
+    entrees = question.get("liste") or []
+    restaurer, supprimer = [], []
+    for e in entrees:
+        if not isinstance(e, dict):
+            continue
+        if e.get("absente") is True:
+            restaurer.append(e)
+        elif e.get("supprimable") is True:
+            supprimer.append(e)
+        # sinon (destination non fichier — dossier, lien… — ou état inconnu) :
+        # protégée, dans AUCUNE liste d'action
+    total = _compteur_exhaustif(question, "n", entrees)
+    n_restaurer = _compteur_exhaustif(question, "n_absentes", restaurer)
+    n_supprimer = _compteur_exhaustif(question, "n_presentes", supprimer)
+    return {
+        "restaurer": restaurer,
+        "supprimer": supprimer,
+        "total": total,
+        "n_restaurer": n_restaurer,
+        "n_supprimer": n_supprimer,
+        "n_protegees": max(total - n_restaurer - n_supprimer, 0),
+    }
+
+
+def libelles_confirmation_suppression(n):
+    """Lot 10 (revue 10b, M4) — libellés du dialogue de confirmation de
+    suppression des backups, calculés en fonction PURE (testables sans GTK).
+
+    `n` est le compte EXHAUSTIF des sauvegardes supprimables annoncé par le
+    moteur (« n_presentes » de la question « backups »), pas la liste
+    tronquée. Le dialogue (cs_app.DialogueConfirmationSuppression) ne fait
+    qu'afficher ces libellés ; le flux GTK lui-même (défaut Annuler, Échap,
+    confirmation) est vérifié par smoke test manuel sur display réel,
+    non automatisé.
+    """
+    return {
+        "titre": f"Supprimer définitivement {n} sauvegarde(s) ?",
+        "bouton_confirmer": f"Supprimer {n} sauvegarde(s)",
+        "bouton_annuler": "Annuler",
+    }
+
+
 class Tache:
     """Une opération de la file d'attente, pilotant un processus moteur."""
 
@@ -261,6 +511,7 @@ class Tache:
         self.echecs = []
         self.echantillons = []  # (fraction faite, débit, phase)
         self.question = None
+        self.attente_verrou = None  # lot 4 : dernier événement « attente_verrou » (attente d'un verrou interprocessus)
         self.proc = None
         self.ecouteurs = []
         self._titre = titre
@@ -355,11 +606,19 @@ class Tache:
                 self.echecs = [x for x in self.echecs if x["dst"] != f["dst"]]
         elif t == "question":
             self.question = ev
+        elif t == "attente_verrou":
+            # lot 4 : le moteur attend un verrou interprocessus (autre
+            # processus sur le même chemin) ; l'interface l'affiche.
+            self.attente_verrou = ev
+        elif t == "verrou_pris":
+            self.attente_verrou = None
         elif t == "fin":
             self.fin = ev
+            self.attente_verrou = None
             self.etat = {"ok": "fini", "annule": "annule"}.get(ev.get("resultat"), "erreurs")
         elif t == "erreur":
             self.fin = ev
+            self.attente_verrou = None
             self.etat = "erreur"
         self._notifier(ev)
 
@@ -460,40 +719,88 @@ class File:
             self._fil.start()
 
     def _travailler(self, tache):
-        cfg = charger_config()
-
         def suivi(_t, ev):
             if ev.get("t") in ("progres", "fin", "erreur", "lance"):
                 ecrire_etat(self)
 
         tache.ecouteurs.append(suivi)
-        tache.executer(cfg)
-        self._changement()
-        with self.verrou:
-            self._fil = None
-        self._lancer_si_libre()
+        try:
+            cfg = charger_config()
+            tache.executer(cfg)
+        except Exception as e:
+            # Lot 2.4 : une exception inattendue ne doit jamais bloquer la file.
+            # La boucle de lecture du moteur est morte, une commande « annuler »
+            # sur stdin ne serait pas traitée : on tue le processus s'il vit
+            # encore, pour ne pas laisser de moteur orphelin.
+            print(f"mimicopy : {tache.titre} : exception inattendue : {e!r}", file=sys.stderr)
+            if tache.proc and tache.proc.poll() is None:
+                try:
+                    tache.proc.kill()
+                    tache.proc.wait()
+                except OSError:
+                    pass
+            if tache.etat not in ("fini", "annule", "erreurs", "erreur"):
+                # Chemin habituel de signalement (cf. executer, OSError de lancement) :
+                # met à jour etat/fin et notifie les écouteurs. Si « fin » était déjà
+                # traité, on conserve le résultat réel plutôt que de l'écraser.
+                tache._evenement({"t": "erreur", "message": f"Erreur interne : {e}"})
+        finally:
+            with self.verrou:
+                self._fil = None
+            try:
+                self._changement()
+            finally:
+                # Même si la notification de changement lève (callback sur_changement
+                # défaillant, erreur non-OSError dans ecrire_etat), l'enchaînement
+                # automatique doit avoir lieu : la file ne reste jamais bloquée.
+                self._lancer_si_libre()
+
+
+# Lot 9 : sérialise les écritures d'état entre fils. ecrire_etat() est appelé
+# concurremment par le fil de travail (listener « suivi » sur chaque événement
+# progres/fin/erreur/lance, et le finally de _travailler) et par le fil UI
+# (File.ajouter/mettre_en_pause/deplacer/retirer/nettoyer via _changement).
+# Sans sérialisation, deux fils écrivent dans le MÊME ETAT + ".tmp" : le second
+# open(..., "w") tronque le fichier pendant que le premier y écrit, les
+# écritures se mélangent et os.replace publie un JSON invalide (lu par
+# cs_icone.py, qui affiche alors « Aucune copie en cours »).
+# Ordre des verrous (vérifié par lecture de tous les chemins d'appel) : aucun
+# appelant de ecrire_etat() ne tient File.verrou (dans File.ajouter, deplacer,
+# nettoyer et le finally de _travailler, _changement() est appelé APRÈS la
+# sortie du with self.verrou ; le listener suivi est invoqué depuis
+# Tache._notifier sans aucun verrou de File) ; et ecrire_etat() ne prend jamais
+# File.verrou (courante()/en_attente() lisent taches sans verrou). Ce verrou
+# est donc une feuille dans l'ordre des verrous : aucun deadlock possible.
+_VERROU_ETAT = threading.Lock()
 
 
 def ecrire_etat(file):
-    """État résumé pour l'icône de la barre du haut."""
-    try:
-        os.makedirs(os.path.dirname(ETAT), exist_ok=True)
-        c = file.courante()
-        d = {"maj": time.time(), "attente": len(file.en_attente()), "en_cours": None, "pause_file": file.en_pause}
-        if c:
-            p = c.dernier
-            d["en_cours"] = {
-                "titre": c.titre,
-                "pct": int(100 * p.get("fait", 0) / max(p.get("total", 1), 1)) if p else 0,
-                "phase": PHASES.get(p.get("phase"), "") if p else "",
-                "pause": bool(p.get("pause")) if p else False,
-            }
-        tmp = ETAT + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f)
-        os.replace(tmp, ETAT)
-    except OSError:
-        pass
+    """État résumé pour l'icône de la barre du haut.
+
+    Lot 9 : le couple écriture dans ETAT + ".tmp" + os.replace est sérialisé
+    par _VERROU_ETAT (voir le commentaire de _VERROU_ETAT). Les OSError restent
+    avalées (comportement inchangé) : une erreur d'écriture ne doit jamais
+    interrompre la file ou l'interface.
+    """
+    with _VERROU_ETAT:
+        try:
+            os.makedirs(os.path.dirname(ETAT), exist_ok=True)
+            c = file.courante()
+            d = {"maj": time.time(), "attente": len(file.en_attente()), "en_cours": None, "pause_file": file.en_pause}
+            if c:
+                p = c.dernier
+                d["en_cours"] = {
+                    "titre": c.titre,
+                    "pct": int(100 * p.get("fait", 0) / max(p.get("total", 1), 1)) if p else 0,
+                    "phase": PHASES.get(p.get("phase"), "") if p else "",
+                    "pause": bool(p.get("pause")) if p else False,
+                }
+            tmp = ETAT + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, ETAT)
+        except OSError:
+            pass
 
 
 # ------------------------------------------- reprendre, recopier, revérifier --
@@ -508,7 +815,9 @@ def tache_recopier_echecs(hist):
     liste = os.path.join(DONNEES, f"liste-{int(time.time() * 1000)}.txt")
     with open(liste, "w", encoding="utf-8") as f:
         for s, d in paires:
-            f.write(f"{s}\t{d}\n")
+            # JSON Lines (lot 2.5) : non ambigu même si un chemin contient
+            # une tabulation ou un saut de ligne.
+            f.write(json.dumps({"src": s, "dst": d}, ensure_ascii=False) + "\n")
     mode = "deplacer" if hist.get("type") == "deplacement" else "copier"
     return Tache(mode, [], hist["dest"], {"conflit": "ecraser"}, liste=liste,
                  titre=f"Nouvelle copie de {len(paires)} fichier(s) en échec")
@@ -534,5 +843,6 @@ def tache_reverifier(hist):
     attendu = os.path.join(DONNEES, f"attendu-{int(time.time() * 1000)}.txt")
     with open(attendu, "w", encoding="utf-8") as f:
         for a, h, d in lignes:
-            f.write(f"{a}\t{h}\t{d}\n")
+            # JSON Lines (lot 2.5), relu par le moteur via --attendu.
+            f.write(json.dumps({"algo": a, "hash": h, "chemin": d}, ensure_ascii=False) + "\n")
     return Tache("verifier", [], attendu=attendu, titre=f"Revérification de {len(lignes)} fichier(s)")

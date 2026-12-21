@@ -81,6 +81,7 @@ class Icone:
             m.append(Gtk.SeparatorMenuItem())
         self.item(m, "Historique", lambda: lancer("--historique"))
         self.item(m, "Préférences", lambda: lancer("--preferences"))
+        self.item(m, "Notes de version", lambda: lancer("--notes-version"))
         self.item(m, "À propos de Mimicopy", lambda: lancer("--a-propos"))
         m.append(Gtk.SeparatorMenuItem())
         self.item(m, "Masquer l'icône", Gtk.main_quit)
@@ -118,6 +119,9 @@ class Icone:
 
 
 def main():
+    # Lot 3.1 : reprise des réglages 2.0 au démarrage, plus à l'import de
+    # cs_noyau (effet de bord sur le vrai HOME, signalé par les revues).
+    N.migrer()
     Icone()
     Gtk.main()
 

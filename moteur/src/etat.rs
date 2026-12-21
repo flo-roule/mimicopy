@@ -89,6 +89,9 @@ pub struct Etat {
     pub fichiers_copies: AtomicU64,
     pub fichiers_verifies: AtomicU64,
     pub erreurs: AtomicU64,
+    /// Erreurs de planification ou de lecture graves (dossier illisible, lien
+    /// symbolique non copié…) : font échouer le code de retour final.
+    pub erreurs_planification: AtomicU64,
     pub sautes: AtomicU64,
     pub exclus: AtomicU64,
     pub plan_fini: AtomicBool,
@@ -107,7 +110,10 @@ pub struct Etat {
 }
 
 pub fn maintenant() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl Etat {
@@ -126,6 +132,7 @@ impl Etat {
             fichiers_copies: AtomicU64::new(0),
             fichiers_verifies: AtomicU64::new(0),
             erreurs: AtomicU64::new(0),
+            erreurs_planification: AtomicU64::new(0),
             sautes: AtomicU64::new(0),
             exclus: AtomicU64::new(0),
             plan_fini: AtomicBool::new(false),
@@ -133,7 +140,10 @@ impl Etat {
             attente_depuis: AtomicU64::new(0),
             phase: Mutex::new("preparation"),
             emplacements: (0..fils.max(1))
-                .map(|_| Emplacement { fichier: Mutex::new(None), fait: AtomicU64::new(0) })
+                .map(|_| Emplacement {
+                    fichier: Mutex::new(None),
+                    fait: AtomicU64::new(0),
+                })
                 .collect(),
             limiteur: Mutex::new((Instant::now(), 0, 0)),
             sortie: Mutex::new(io::stdout()),
@@ -149,7 +159,10 @@ impl Etat {
             for ligne in stdin.lock().lines() {
                 let Ok(l) = ligne else { break };
                 let l = l.trim().to_string();
-                let (cmd, arg) = l.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((l.as_str(), ""));
+                let (cmd, arg) = l
+                    .split_once(' ')
+                    .map(|(a, b)| (a, b.trim()))
+                    .unwrap_or((l.as_str(), ""));
                 match cmd {
                     "pause" => etat.pause.store(true, SeqCst),
                     "reprendre" => etat.pause.store(false, SeqCst),
@@ -159,7 +172,9 @@ impl Etat {
                         let _ = tx.send("annuler".into());
                     }
                     "limite" => etat.changer_limite(arg.parse().unwrap_or(0)),
-                    "conflit" | "miroir" => {
+                    "conflit" | "miroir" | "backups" => {
+                        // « backups » : réponse à la question des sauvegardes
+                        // orphelines (lot 10) — restaurer|supprimer|ignorer.
                         let _ = tx.send(format!("{} {}", cmd, arg));
                     }
                     _ => {}
@@ -179,6 +194,24 @@ impl Etat {
 
     pub fn remarque(&self, r: String) {
         self.remarques.lock().unwrap().push(r);
+    }
+
+    /// Erreur de planification ou de lecture grave : journalisée en remarque
+    /// et comptabilisée pour faire échouer le code de retour final, contrairement
+    /// aux remarques informatives (fichier spécial ignoré, etc.).
+    ///
+    /// Lot 7 : incrémente aussi « erreurs » (ligne « Erreurs » de la
+    /// progression, champ « erreurs » des événements progres), cohérent avec
+    /// le choix de compter comme erreurs ce qui fait échouer le code de
+    /// retour. Pas de double comptage avec les échecs de fichier : aucun site
+    /// d'appel ne correspond à un fichier de `fichiers` (liens symboliques
+    /// suivis dans plan.liens, extras miroir hors des fichiers, échecs de
+    /// planification avec return anticipé avant ajouter_fichier) et aucun
+    /// échec de fichier n'appelle erreur_planification.
+    pub fn erreur_planification(&self, r: String) {
+        self.erreurs_planification.fetch_add(1, Relaxed);
+        self.erreurs.fetch_add(1, Relaxed);
+        self.remarque(r);
     }
 
     pub fn phase(&self, p: &'static str) {
@@ -252,7 +285,11 @@ impl Etat {
     }
 
     /// Fil d'exécution qui publie la progression toutes les 250 ms.
-    pub fn lancer_rapporteur(&'static self, reseau: bool, sauvegarde: Box<dyn Fn(&'static str) + Send>) -> thread::JoinHandle<()> {
+    pub fn lancer_rapporteur(
+        &'static self,
+        reseau: bool,
+        sauvegarde: Box<dyn Fn(&'static str) + Send>,
+    ) -> thread::JoinHandle<()> {
         thread::spawn(move || {
             let mut precedent = (Instant::now(), 0u64);
             let mut lisse = 0f64;
@@ -267,17 +304,29 @@ impl Etat {
                 let dt = precedent.0.elapsed().as_secs_f64().max(0.001);
                 let inst = fait.saturating_sub(precedent.1) as f64 / dt;
                 precedent = (Instant::now(), fait);
-                lisse = if lisse == 0.0 { inst } else { lisse * 0.92 + inst * 0.08 };
+                lisse = if lisse == 0.0 {
+                    inst
+                } else {
+                    lisse * 0.92 + inst * 0.08
+                };
                 let ecoule = self.debut.elapsed().as_secs_f64().max(0.001);
                 let moyenne = fait as f64 / ecoule;
                 let base = if lisse > 1.0 { lisse } else { moyenne };
-                let restant = if base > 1.0 && fait > 0 { ((total.saturating_sub(fait)) as f64 / base) as u64 } else { 0 };
+                let restant = if base > 1.0 && fait > 0 {
+                    ((total.saturating_sub(fait)) as f64 / base) as u64
+                } else {
+                    0
+                };
                 let phase = *self.phase.lock().unwrap();
                 let mut en_cours = Vec::new();
                 for e in &self.emplacements {
                     if let Some((nom, taille)) = e.fichier.lock().unwrap().clone() {
                         en_cours.push(
-                            Obj::new().s("nom", &nom).n("fait", e.fait.load(Relaxed)).n("taille", taille).fin(),
+                            Obj::new()
+                                .s("nom", &nom)
+                                .n("fait", e.fait.load(Relaxed))
+                                .n("taille", taille)
+                                .fin(),
                         );
                     }
                 }
@@ -312,7 +361,9 @@ impl Etat {
                 }
                 if reseau {
                     let (rx, tx) = crate::systeme::octets_reseau();
-                    o = o.f("reseau_rx", rx.saturating_sub(rx0) as f64 / dt).f("reseau_tx", tx.saturating_sub(tx0) as f64 / dt);
+                    o = o
+                        .f("reseau_rx", rx.saturating_sub(rx0) as f64 / dt)
+                        .f("reseau_tx", tx.saturating_sub(tx0) as f64 / dt);
                     rx0 = rx;
                     tx0 = tx;
                 }
@@ -321,7 +372,10 @@ impl Etat {
                     let d = debit_seconde.0.elapsed().as_secs_f64().max(0.001);
                     let v = (fait.saturating_sub(debit_seconde.1) as f64 / d) as u64;
                     debit_seconde = (Instant::now(), fait);
-                    self.echantillons.lock().unwrap().push((self.debut.elapsed().as_secs(), v));
+                    self.echantillons
+                        .lock()
+                        .unwrap()
+                        .push((self.debut.elapsed().as_secs(), v));
                     derniere_seconde = Instant::now();
                 }
                 if derniere_sauvegarde.elapsed() >= Duration::from_secs(30) {
@@ -340,4 +394,3 @@ fn systeme_reseau(reseau: bool) -> (u64, u64) {
         (0, 0)
     }
 }
-
