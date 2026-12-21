@@ -145,6 +145,25 @@ Retouche de revue appliquée : refus code 64 des formes combinées
 uid 0 sur les tests chmod, `rust-version = "1.82"` déclaré dans
 `moteur/Cargo.toml` (MSRV documenté au README, lot 3.4).
 
+## Lot 7 — Aligner les compteurs UI sur le code de retour
+
+**Statut : implémenté et vérifié, en attente de revue à froid** (même branche,
+non commité à dessein). Effort : M. Choix validé par l'utilisateur :
+`modifie` et `sans_empreinte` sont comptés comme erreurs dans l'UI
+(surlignage via `ETATS_ECHEC`, filtre « Seulement les problèmes », ligne
+« Erreurs » de la progression, compteurs `echecs` de l'événement `fin` et de
+l'historique), libellés distingués conservés ; `corrompu` garde son compteur
+distinct, périmètre inchangé. Extension arbitrée en cours de lot :
+`erreur_planification()` alimente aussi `etat.erreurs` (pas de double
+comptage, vérifié site par site). Vérifications : `copier`/`deplacer` ne
+produisent jamais `modifie`/`sans_empreinte` (assignations uniquement dans
+`verifier()`) ; appelants Python de `fin.echecs` sans effet d'affichage.
+Tests rouges sur l'ancien code puis verts (3 Rust dans
+`moteur/tests/verifier_etats.rs`, 6 Python dans `tests/test_noyau.py`) ;
+pipeline complet vert. Choix documentés, preuves rouge/vert et point hors
+lot (`--limite` accepté en mode `verifier` sans effet — fix séparé prévu) :
+`plan-lot7-compteurs-ui.md`.
+
 ## Journal
 
 - [x] Lot 1 terminé, vérifié, revu à froid et commité.
@@ -153,3 +172,4 @@ uid 0 sur les tests chmod, `rust-version = "1.82"` déclaré dans
 - [ ] Lot 4 terminé, vérifié et revu à froid.
 - [ ] Lot 5 terminé, vérifié et revu à froid.
 - [ ] Lot 6 terminé, vérifié et revu à froid.
+- [ ] Lot 7 terminé, vérifié et revu à froid.

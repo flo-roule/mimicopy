@@ -73,6 +73,43 @@ fn copier(bac: &BacASable, id: &str, destination: &Path, conflit: &str, source: 
     cmd.output().expect("exécution du moteur")
 }
 
+/// Variante avec --limite : ralentit la copie pour garantir des événements
+/// de progression après la fin de la planification (observation du compteur
+/// « erreurs » de la progression, lot 7).
+fn copier_avec_limite(
+    bac: &BacASable,
+    id: &str,
+    destination: &Path,
+    conflit: &str,
+    limite: &str,
+    source: &Path,
+) -> Output {
+    fs::create_dir_all(destination).expect("création de la destination");
+    let mut cmd = commande(bac);
+    cmd.arg("copier")
+        .arg("--historique")
+        .arg(bac.chemin().join("historique"))
+        .arg("--id")
+        .arg(id)
+        .arg("--vers")
+        .arg(destination)
+        .arg("--conflit")
+        .arg(conflit)
+        .arg("--limite")
+        .arg(limite)
+        .arg(source);
+    cmd.output().expect("exécution du moteur")
+}
+
+/// Lignes d'événements « progres » de la sortie.
+fn progressions(sortie: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&sortie.stdout)
+        .lines()
+        .filter(|l| l.contains("\"t\":\"progres\""))
+        .map(|l| l.to_string())
+        .collect()
+}
+
 fn journal(sortie: &Output) -> String {
     format!(
         "code={:?}\nstdout:\n{}\nstderr:\n{}",
@@ -351,4 +388,141 @@ fn dossier_copie_dans_lui_meme_provoque_un_code_d_erreur() {
     );
     // Rien n'a été copié dans la destination interne.
     assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Lot 7 (retouche A) — deux sites de planification qui faisaient échouer le
+// code de retour via plan.incomplets avec simple remarque() alimentent
+// désormais erreur_planification() : la ligne « Erreurs » de la progression
+// (champ « erreurs » des événements progres) les compte. Tests rouges sur
+// l'ancien code (progression à « erreurs »:0), verts après conversion.
+// ---------------------------------------------------------------------------
+
+/// Dernière progression post-planification, si présente.
+fn derniere_progression_apres_plan(sortie: &Output) -> Option<String> {
+    progressions(sortie)
+        .iter()
+        .rev()
+        .find(|l| l.contains("\"plan_fini\":true"))
+        .cloned()
+}
+
+#[test]
+fn entree_illisible_comptee_dans_les_erreurs_de_la_progression() {
+    // Site « symlink_metadata en échec sur une entrée » du parcours.
+    // Déclenchement déterministe : un dossier en lecture seule (444) se
+    // liste (read_dir) mais ses entrées ne sont pas statables (EACCES).
+    if uid_effectif() == Some(0) {
+        eprintln!("test ignoré : uid effectif 0, chmod 444 ne bloque pas stat");
+        return;
+    }
+    let bac = BacASable::nouveau("entree-illisible-progression");
+    let source = bac.chemin().join("src");
+    let destination = bac.chemin().join("dest");
+    // 4 Mio copiés à 2 Mio/s : ~2 s de copie, donc des progressions après
+    // la fin de la planification (qui dure quelques ms).
+    ecrire(&source.join("normal.txt"), &vec![b'n'; 4 * 1024 * 1024]);
+    let lecture_seule = source.join("open");
+    ecrire(&lecture_seule.join("secret.txt"), b"secret\n");
+    fs::set_permissions(&lecture_seule, fs::Permissions::from_mode(0o444)).unwrap();
+
+    let sortie = copier_avec_limite(
+        &bac,
+        "entree-illisible",
+        &destination,
+        "intelligent",
+        "2097152",
+        &source,
+    );
+
+    // Rétablir les permissions avant toute assertion (nettoyage du bac à sable).
+    fs::set_permissions(&lecture_seule, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(
+        sortie.status.code(),
+        Some(1),
+        "une entrée illisible doit faire échouer la copie : {}",
+        journal(&sortie)
+    );
+    assert_eq!(
+        resultat_final(&sortie).as_deref(),
+        Some("erreurs"),
+        "{}",
+        journal(&sortie)
+    );
+    assert!(
+        remarques_finales(&sortie).contains("Illisible"),
+        "la remarque « Illisible » doit être journalisée : {}",
+        journal(&sortie)
+    );
+    // Lot 7 (retouche A) : la progression compte l'erreur dans « erreurs ».
+    let derniere = derniere_progression_apres_plan(&sortie).unwrap_or_else(|| {
+        panic!(
+            "aucune progression après planification : {}",
+            journal(&sortie)
+        )
+    });
+    assert!(
+        derniere.contains("\"erreurs\":1"),
+        "la progression doit compter l'entrée illisible dans « erreurs » (lot 7) : {}",
+        derniere
+    );
+}
+
+#[test]
+fn lien_en_double_reservation_compte_dans_les_erreurs_de_la_progression() {
+    // Site « reserver_destination en échec sur un lien symbolique » du
+    // parcours. Déclenchement déterministe : cle_chemin canonicalise — un
+    // lien préexistant dans la destination dont la cible est un fichier déjà
+    // réservé entre en collision (« Destination ou temporaire planifié en
+    // double »).
+    let bac = BacASable::nouveau("lien-double-reservation");
+    let source = bac.chemin().join("src");
+    let destination = bac.chemin().join("dest");
+    ecrire(&source.join("r.txt"), &vec![b'r'; 4 * 1024 * 1024]);
+    std::os::unix::fs::symlink("r.txt", source.join("z")).unwrap();
+    // Destination préexistante : r.txt (réservé à la planification de la
+    // source) et z, lien vers r.txt — cle_chemin(dest/src/z) canonise vers
+    // dest/src/r.txt, déjà réservé → échec de reserver_destination sur z.
+    ecrire(&destination.join("src/r.txt"), b"ancien\n");
+    std::os::unix::fs::symlink("r.txt", destination.join("src/z")).unwrap();
+
+    let sortie = copier_avec_limite(
+        &bac,
+        "lien-double",
+        &destination,
+        "ecraser",
+        "2097152",
+        &source,
+    );
+
+    assert_eq!(
+        sortie.status.code(),
+        Some(1),
+        "un lien en double réservation doit faire échouer la copie : {}",
+        journal(&sortie)
+    );
+    assert_eq!(
+        resultat_final(&sortie).as_deref(),
+        Some("erreurs"),
+        "{}",
+        journal(&sortie)
+    );
+    assert!(
+        remarques_finales(&sortie).contains("planifié en double"),
+        "la remarque « planifié en double » doit être journalisée : {}",
+        journal(&sortie)
+    );
+    // Lot 7 (retouche A) : la progression compte l'erreur dans « erreurs ».
+    let derniere = derniere_progression_apres_plan(&sortie).unwrap_or_else(|| {
+        panic!(
+            "aucune progression après planification : {}",
+            journal(&sortie)
+        )
+    });
+    assert!(
+        derniere.contains("\"erreurs\":1"),
+        "la progression doit compter le lien en double réservation dans « erreurs » (lot 7) : {}",
+        derniere
+    );
 }

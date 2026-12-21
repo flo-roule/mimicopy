@@ -902,8 +902,10 @@ class FenetreHistorique(Gtk.ApplicationWindow):
         if not self.hist:
             return
         seulement = self.dd_filtre.get_selected() == 1
+        # « corrige » reste visible parmi les problèmes (recopié après échec) ;
+        # « modifie » est déjà couvert par ETATS_ECHEC depuis le lot 7.
         fichiers = [f for f in self.hist.get("fichiers", [])
-                    if not seulement or f["etat"] in N.ETATS_ECHEC or f["etat"] in ("modifie", "corrige")]
+                    if not seulement or f["etat"] in N.ETATS_ECHEC or f["etat"] == "corrige"]
         self.store.splice(0, 0, [Ligne(f) for f in fichiers])
 
     def action(self, _b, cle):

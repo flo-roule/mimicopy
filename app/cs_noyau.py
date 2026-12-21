@@ -298,7 +298,12 @@ ETATS_FICHIER = {
     "garde": "différent, laissé tel quel",
 }
 
-ETATS_ECHEC = {"echec_copie", "echec_verif", "echec_nettoyage", "corrompu", "illisible"}
+# Lot 7 : « modifie » et « sans_empreinte » rejoignent les erreurs (choix
+# validé) — cohérent avec le lot 2.2 qui les fait échouer la vérification.
+# Pilote le surlignage (cs_app.py) et le filtre « Seulement les problèmes » ;
+# les libellés restent distingués dans ETATS_FICHIER.
+ETATS_ECHEC = {"echec_copie", "echec_verif", "echec_nettoyage", "corrompu", "illisible",
+               "modifie", "sans_empreinte"}
 
 
 # -------------------------------------------------------- presse-papiers --

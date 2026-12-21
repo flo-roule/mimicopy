@@ -1470,7 +1470,13 @@ impl Ctx {
                 Ok(m) if m.is_file() => self.planifier_fichier(&s, &d, m.len(), tx, false),
                 Ok(m) if m.file_type().is_symlink() => {
                     if let Err(message) = reserver_destination(&self.destinations, &d, false) {
-                        e.remarque(message);
+                        // Lot 7 (retouche A) : faisait échouer le code de
+                        // retour via plan.incomplets avec simple remarque() —
+                        // la ligne « Erreurs » de la progression restait à 0.
+                        // erreur_planification() la compte désormais (pas de
+                        // double comptage : le code de retour est un booléen
+                        // et ce n'est pas un fichier de e.fichiers).
+                        e.erreur_planification(message);
                         plan.incomplets.push(src.into());
                     } else {
                         plan.liens.push((s, d));
@@ -1478,7 +1484,14 @@ impl Ctx {
                 }
                 Ok(_) => e.remarque(format!("Fichier spécial ignoré : {}", s.display())),
                 Err(x) => {
-                    e.remarque(format!("Illisible {} : {}", s.display(), message_io(&x)));
+                    // Lot 7 (retouche A) : idem — « Illisible » faisait
+                    // échouer via plan.incomplets sans compter dans la
+                    // progression.
+                    e.erreur_planification(format!(
+                        "Illisible {} : {}",
+                        s.display(),
+                        message_io(&x)
+                    ));
                     plan.incomplets.push(s);
                 }
             }
@@ -1521,8 +1534,20 @@ pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> Pat
             }
             "deplace_direct" => directs += 1,
             "corrompu" => corrompus += 1,
-            "sans_empreinte" => sans += 1,
-            "modifie" => modifies += 1,
+            // Lot 7 : « modifie » et « sans_empreinte » comptent aussi dans
+            // « echecs » (cohérence avec le champ « echecs » de l'événement
+            // fin pour la même opération) ; les compteurs distincts sont
+            // conservés. « corrompu » garde son compteur séparé, hors de
+            // « echecs » (périmètre inchangé). Précédent assumé : « verifies »
+            // inclut déjà « corriges » dans les deux enregistrements.
+            "sans_empreinte" => {
+                sans += 1;
+                echecs += 1;
+            }
+            "modifie" => {
+                modifies += 1;
+                echecs += 1;
+            }
             "prevu" | "copie" | "garde" => {}
             _ => echecs += 1,
         }
@@ -1726,12 +1751,21 @@ fn fin(
     let hist = ecrire_historique(ctx, resultat, supprimes);
     let v = e.fichiers.lock().unwrap();
     let compte = |etats: &[&str]| v.iter().filter(|f| etats.contains(&f.etat)).count() as u64;
+    // Lot 7 : « modifie » et « sans_empreinte » sont des erreurs (choix
+    // validé) — ils rejoignent le détail « liste_echecs », comme « corrompu »
+    // qui y figure déjà bien que hors du compteur « echecs ».
     let echecs: Vec<String> = v
         .iter()
         .filter(|f| {
             matches!(
                 f.etat,
-                "echec_copie" | "echec_verif" | "echec_nettoyage" | "corrompu" | "illisible"
+                "echec_copie"
+                    | "echec_verif"
+                    | "echec_nettoyage"
+                    | "corrompu"
+                    | "illisible"
+                    | "modifie"
+                    | "sans_empreinte"
             )
         })
         .take(200)
@@ -1745,7 +1779,17 @@ fn fin(
             .n("corriges", compte(&["corrige"]))
             .n(
                 "echecs",
-                compte(&["echec_copie", "echec_verif", "echec_nettoyage", "illisible"]),
+                // Lot 7 : inclut « modifie » et « sans_empreinte » (comptés
+                // comme erreurs). « corrompu » reste hors de « echecs » :
+                // périmètre inchangé, compteur « corrompus » distinct.
+                compte(&[
+                    "echec_copie",
+                    "echec_verif",
+                    "echec_nettoyage",
+                    "illisible",
+                    "modifie",
+                    "sans_empreinte",
+                ]),
             )
             .n("corrompus", compte(&["corrompu"]))
             .n("modifies", compte(&["modifie"]))
@@ -2691,11 +2735,18 @@ fn verifier(cfg: Config) -> i32 {
         });
         match attendu {
             None => {
+                // Lot 7 : compté comme une erreur (champ « erreurs » des
+                // événements progres, ligne « Erreurs » de l'interface),
+                // comme les échecs de travail_verif.
                 f.etat = "sans_empreinte";
+                etat.erreurs.fetch_add(1, Relaxed);
                 let i = etat.ajouter_fichier(f);
                 etat.evenement_fichier(i);
             }
             Some(_) if f.etat == "modifie" => {
+                // Lot 7 : idem — un fichier modifié depuis la copie n'a pas
+                // été vérifié et fait échouer le résultat.
+                etat.erreurs.fetch_add(1, Relaxed);
                 let i = etat.ajouter_fichier(f);
                 etat.evenement_fichier(i);
             }

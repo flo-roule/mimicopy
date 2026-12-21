@@ -12,14 +12,26 @@
 //! Complément arbitré : un dossier illisible dans l'arborescence vérifiée
 //! fait échouer la vérification (comme à la copie), et les exclusions
 //! (--exclure et fichiers temporaires/de sauvegarde) y sont appliquées.
+//!
+//! Lot 7 — Aligner les compteurs sur le code de retour (section en fin de
+//! fichier) : « modifie » et « sans_empreinte » sont comptés comme des
+//! erreurs dans le champ « erreurs » des événements progres, dans le champ
+//! « echecs » de l'événement fin et dans les compteurs de l'historique.
 
+use std::collections::hash_map::DefaultHasher;
 use std::ffi::CString;
 use std::fs;
+use std::hash::Hasher;
+use std::io::{BufRead, BufReader, Write};
 use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
 
 extern "C" {
     fn setxattr(
@@ -30,7 +42,11 @@ extern "C" {
         flags: i32,
     ) -> i32;
     fn removexattr(path: *const c_char, name: *const c_char) -> i32;
+    fn flock(fd: i32, operation: i32) -> i32;
 }
+
+// Bit de flock(2) sous Linux (valeur de l'ABI, stable) : verrou exclusif.
+const LOCK_EX: i32 = 2;
 
 const ATTRIBUT: &str = "user.mimicopy";
 
@@ -623,5 +639,416 @@ fn exclusion_par_motif_dossier_dans_verifier() {
         texte.contains("\"verifies\":1"),
         "le fichier hors du dossier exclu doit être vérifié : {}",
         journal(&avec)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Lot 7 — Aligner les compteurs sur le code de retour : « modifie » et
+// « sans_empreinte » sont comptés comme des erreurs (champ « erreurs » des
+// événements progres, affiché sur la ligne « Erreurs » de l'interface ;
+// champ « echecs » de l'événement fin et compteurs de l'historique), aux
+// côtés des compteurs distincts conservés. « corrompu » garde son compteur
+// séparé, hors de « echecs » (périmètre inchangé).
+// ---------------------------------------------------------------------------
+
+/// Scénario lot 7 : une destination avec un fichier intact (attribut valide,
+/// revérifié), un fichier « modifie » (taille changée après la copie) et un
+/// fichier « sans_empreinte » (jamais copié). Renvoie le dossier destination.
+fn scenario_compteurs(bac: &BacASable) -> PathBuf {
+    let intact = copie(bac, "intact.txt", b"contenu intact\n");
+    let modifie = copie(bac, "modifie.txt", b"contenu\n");
+    // Taille différente de l'attribut enregistré : classé « modifie ».
+    ecrire(&modifie, b"contenu allonge\n");
+    let destination = intact.parent().expect("dossier destination").to_path_buf();
+    // Jamais copié par le moteur : ni attribut, ni entrée --attendu.
+    ecrire(&destination.join("orphelin.txt"), b"jamais copie\n");
+    destination
+}
+
+/// Ligne de l'événement final « fin », si présent.
+fn ligne_fin(sortie: &Output) -> String {
+    String::from_utf8_lossy(&sortie.stdout)
+        .lines()
+        .find(|l| l.contains("\"t\":\"fin\""))
+        .expect("événement fin présent")
+        .to_string()
+}
+
+#[test]
+fn compteurs_fin_et_historique_comptent_modifie_et_sans_empreinte_comme_echecs() {
+    let bac = BacASable::nouveau("lot7-compteurs");
+    if !attributs_supportes(&bac) {
+        eprintln!("test ignoré : le système de fichiers ne garde pas les attributs étendus");
+        return;
+    }
+    let destination = scenario_compteurs(&bac);
+
+    let sortie = verifier(&bac, "lot7-compteurs", &[&destination]);
+
+    assert_eq!(
+        sortie.status.code(),
+        Some(1),
+        "un fichier modifie ou sans empreinte doit faire échouer la vérification : {}",
+        journal(&sortie)
+    );
+    assert_eq!(
+        resultat_final(&sortie).as_deref(),
+        Some("erreurs"),
+        "{}",
+        journal(&sortie)
+    );
+    let fin = ligne_fin(&sortie);
+    // « echecs » inclut modifie et sans_empreinte (lot 7) ; les compteurs
+    // distincts sont conservés et « corrompus » reste hors de « echecs ».
+    for (champ, attente) in [
+        (
+            "\"echecs\":2",
+            "modifie + sans_empreinte comptés comme échecs",
+        ),
+        ("\"modifies\":1", "compteur distinct modifies conservé"),
+        (
+            "\"sans_empreinte\":1",
+            "compteur distinct sans_empreinte conservé",
+        ),
+        ("\"verifies\":1", "fichier intact vérifié"),
+        ("\"corrompus\":0", "périmètre corrompu inchangé"),
+    ] {
+        assert!(
+            fin.contains(champ),
+            "événement fin : {} absent ({}) : {}",
+            champ,
+            attente,
+            fin
+        );
+    }
+    // « liste_echecs » détaille les fichiers fautifs, modifie et
+    // sans_empreinte inclus (cohérence avec le compteur « echecs »).
+    for etat in ["\"etat\":\"modifie\"", "\"etat\":\"sans_empreinte\""] {
+        assert!(
+            fin.contains(etat),
+            "liste_echecs de l'événement fin : {} absent : {}",
+            etat,
+            fin
+        );
+    }
+
+    // L'historique porte les mêmes compteurs que l'événement fin.
+    let hist = fs::read_to_string(bac.chemin().join("historique").join("lot7-compteurs.json"))
+        .expect("historique de la vérification écrit");
+    let compteurs = hist
+        .split("\"compteurs\":{")
+        .nth(1)
+        .and_then(|reste| reste.split('}').next())
+        .expect("section « compteurs » de l'historique");
+    for champ in [
+        "\"echecs\":2",
+        "\"modifies\":1",
+        "\"sans_empreinte\":1",
+        "\"corrompus\":0",
+    ] {
+        assert!(
+            compteurs.contains(champ),
+            "compteurs de l'historique : {} absent : {}",
+            champ,
+            compteurs
+        );
+    }
+}
+
+/// Verrou exclusif tenu par le test sur `chemin` (mécanisme du lot 4 : flock
+/// sur `$XDG_RUNTIME_DIR/mimicopy/verrous/<hash du chemin canonique>.verrou`,
+/// hash calculé comme dans verrou.rs). Tant que le fichier renvoyé vit, un
+/// `verifier` sur ce chemin attend (événement « attente_verrou ») avant tout
+/// parcours ; le laisser tomber (drop) ferme le descripteur et libère le
+/// verrou.
+fn tenir_verrou(bac: &BacASable, chemin: &Path) -> fs::File {
+    let canon = fs::canonicalize(chemin).expect("canonicalisation du chemin verrouillé");
+    let mut h = DefaultHasher::new();
+    h.write(canon.as_os_str().as_bytes());
+    let dossier = bac
+        .chemin()
+        .join("runtime")
+        .join("mimicopy")
+        .join("verrous");
+    fs::create_dir_all(&dossier).expect("création du dossier de verrous");
+    let fichier = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dossier.join(format!("{:016x}.verrou", h.finish())))
+        .expect("ouverture du fichier de verrou");
+    // Verrou exclusif bloquant : seul le test utilise ce chemin.
+    let r = unsafe { flock(fichier.as_raw_fd(), LOCK_EX) };
+    assert_eq!(r, 0, "flock exclusif impossible sur {}", chemin.display());
+    fichier
+}
+
+/// Tue le moteur si le test panique en cours de route : un moteur laissé en
+/// pause ne se terminerait jamais seul.
+struct GardeMoteur {
+    enfant: Child,
+    arme: bool,
+}
+
+impl Drop for GardeMoteur {
+    fn drop(&mut self) {
+        if self.arme {
+            let _ = self.enfant.kill();
+            let _ = self.enfant.wait();
+        }
+    }
+}
+
+fn envoyer(garde: &mut GardeMoteur, commande: &str) {
+    let stdin = garde.enfant.stdin.as_mut().expect("stdin du moteur");
+    stdin
+        .write_all(commande.as_bytes())
+        .expect("écriture sur le stdin du moteur");
+    stdin.flush().expect("flush du stdin du moteur");
+}
+
+/// Reçoit les lignes du moteur jusqu'à en voir une qui satisfait `motif` ;
+/// renvoie cette ligne. Panique avec le journal si le délai est dépassé ou
+/// si le moteur termine (canal fermé) avant : attente bornée, pas de lecture
+/// bloquante sans limite.
+fn attendre_evenement(
+    rx: &Receiver<String>,
+    journal_lignes: &mut Vec<String>,
+    quoi: &str,
+    motif: &mut dyn FnMut(&str) -> bool,
+) -> String {
+    loop {
+        match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(ligne) => {
+                let trouve = motif(&ligne);
+                journal_lignes.push(ligne);
+                if trouve {
+                    return journal_lignes
+                        .last()
+                        .expect("ligne vient d'être poussée")
+                        .clone();
+                }
+            }
+            Err(_) => panic!(
+                "« {} » non reçu (délai écoulé ou moteur terminé) ; journal :\n{}",
+                quoi,
+                journal_lignes.join("\n")
+            ),
+        }
+    }
+}
+
+#[test]
+fn progression_compte_les_fichiers_modifies_et_sans_empreinte_dans_les_erreurs() {
+    let bac = BacASable::nouveau("lot7-progres");
+    if !attributs_supportes(&bac) {
+        eprintln!("test ignoré : le système de fichiers ne garde pas les attributs étendus");
+        return;
+    }
+    let destination = scenario_compteurs(&bac);
+
+    // Déterminisme sans sleep aveugle (même approche que tests/integration.sh) :
+    // le verrou exclusif tenu par le test bloque le « verifier » AVANT son
+    // parcours ; la commande « pause » est confirmée prise en compte (progression
+    // « "pause":true ») AVANT de libérer le verrou. Le parcours, qui ignore la
+    // pause, classe alors « modifie » et « sans_empreinte », et la vérification
+    // du fichier intact se gèle dans lire_dans (attendre_si_pause) : l'opération
+    // ne peut pas se terminer pendant que le test observe les progressions.
+    let verrou = tenir_verrou(&bac, &destination);
+    let mut garde = GardeMoteur {
+        enfant: commande(&bac)
+            .arg("verifier")
+            .arg("--historique")
+            .arg(bac.chemin().join("historique"))
+            .arg("--id")
+            .arg("lot7-progres")
+            .arg(&destination)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("lancement du moteur"),
+        arme: true,
+    };
+    // Fil de lecture : chaque ligne d'événement est envoyée au test.
+    let stdout = garde.enfant.stdout.take().expect("stdout du moteur");
+    let (tx, rx) = channel::<String>();
+    let fil = thread::spawn(move || {
+        for ligne in BufReader::new(stdout).lines() {
+            let Ok(ligne) = ligne else { break };
+            if tx.send(ligne).is_err() {
+                break;
+            }
+        }
+    });
+    let mut journal_lignes: Vec<String> = Vec::new();
+
+    // 1. Le moteur annonce attendre le verrou tenu par le test.
+    attendre_evenement(&rx, &mut journal_lignes, "attente_verrou", &mut |l| {
+        l.contains("\"t\":\"attente_verrou\"")
+    });
+    // 2. « pause », confirmée par une progression « "pause":true » AVANT de
+    //    libérer le verrou : la pause est active avant le parcours.
+    envoyer(&mut garde, "pause\n");
+    attendre_evenement(&rx, &mut journal_lignes, "progression en pause", &mut |l| {
+        l.contains("\"t\":\"progres\"") && l.contains("\"pause\":true")
+    });
+    // 3. Libération du verrou : le parcours classe les fichiers, la
+    //    vérification du fichier intact se gèle en pause.
+    drop(verrou);
+    // 4. Les deux classement sont émis (dans un ordre quelconque), puis une
+    //    progression ultérieure : son compteur « erreurs » doit les compter.
+    let mut vus = (false, false);
+    let progression = attendre_evenement(
+        &rx,
+        &mut journal_lignes,
+        "classements puis progression en pause",
+        &mut |l| {
+            if l.contains("\"etat\":\"modifie\"") {
+                vus.0 = true;
+            }
+            if l.contains("\"etat\":\"sans_empreinte\"") {
+                vus.1 = true;
+            }
+            vus.0 && vus.1 && l.contains("\"t\":\"progres\"") && l.contains("\"pause\":true")
+        },
+    );
+    assert!(
+        progression.contains("\"erreurs\":2"),
+        "la progression doit compter « modifie » + « sans_empreinte » dans « erreurs » (lot 7) : {}",
+        progression
+    );
+
+    // 5. Reprise : la vérification du fichier intact se termine et
+    //    l'opération échoue (code 1) à cause des deux fichiers classés.
+    envoyer(&mut garde, "reprendre\n");
+    loop {
+        match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(ligne) => journal_lignes.push(ligne),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => panic!(
+                "le moteur est muet pendant 30 s après « reprendre » ; journal :\n{}",
+                journal_lignes.join("\n")
+            ),
+        }
+    }
+    let _ = fil.join();
+    let statut = garde.enfant.wait().expect("attente du moteur");
+    garde.arme = false;
+    assert_eq!(
+        statut.code(),
+        Some(1),
+        "journal :\n{}",
+        journal_lignes.join("\n")
+    );
+    let fin = journal_lignes
+        .iter()
+        .find(|l| l.contains("\"t\":\"fin\""))
+        .expect("événement fin présent");
+    assert!(
+        fin.contains("\"resultat\":\"erreurs\""),
+        "résultat final inattendu : {}",
+        fin
+    );
+}
+
+#[test]
+fn progression_compte_aussi_les_erreurs_de_planification_dans_les_erreurs() {
+    // Lot 7 (extension arbitrée) : erreur_planification() fait échouer le code
+    // de retour sans alimenter la ligne « Erreurs » de la progression ; elle
+    // incrémente désormais aussi etat.erreurs. Aucun site d'appel ne correspond
+    // à un fichier de e.fichiers (liens symboliques suivis dans plan.liens,
+    // extras miroir hors des fichiers, échecs de planification avec return
+    // anticipé avant ajouter_fichier) et aucun échec de fichier n'appelle
+    // erreur_planification : pas de double comptage.
+    let bac = BacASable::nouveau("lot7-planification");
+    if !attributs_supportes(&bac) {
+        eprintln!("test ignoré : le système de fichiers ne garde pas les attributs étendus");
+        return;
+    }
+    let intact = copie(&bac, "intact.txt", b"contenu intact\n");
+    let destination = intact.parent().expect("dossier destination").to_path_buf();
+    // Source introuvable : erreur_planification « Introuvable » au parcours,
+    // sans fichier correspondant dans l'état.
+    let absent = bac.chemin().join("inexistant.txt");
+
+    // Même mécanique déterministe que le test de progression lot 7 : verrou
+    // tenu puis « pause » confirmée avant libération, pour observer les
+    // progressions pendant que la vérification du fichier intact est gelée.
+    let verrou = tenir_verrou(&bac, &destination);
+    let mut garde = GardeMoteur {
+        enfant: commande(&bac)
+            .arg("verifier")
+            .arg("--historique")
+            .arg(bac.chemin().join("historique"))
+            .arg("--id")
+            .arg("lot7-planification")
+            .arg(&destination)
+            .arg(&absent)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("lancement du moteur"),
+        arme: true,
+    };
+    let stdout = garde.enfant.stdout.take().expect("stdout du moteur");
+    let (tx, rx) = channel::<String>();
+    let fil = thread::spawn(move || {
+        for ligne in BufReader::new(stdout).lines() {
+            let Ok(ligne) = ligne else { break };
+            if tx.send(ligne).is_err() {
+                break;
+            }
+        }
+    });
+    let mut journal_lignes: Vec<String> = Vec::new();
+
+    attendre_evenement(&rx, &mut journal_lignes, "attente_verrou", &mut |l| {
+        l.contains("\"t\":\"attente_verrou\"")
+    });
+    envoyer(&mut garde, "pause\n");
+    attendre_evenement(&rx, &mut journal_lignes, "progression en pause", &mut |l| {
+        l.contains("\"t\":\"progres\"") && l.contains("\"pause\":true")
+    });
+    drop(verrou);
+    // La phase « verification » n'est annoncée qu'APRÈS le parcours : la
+    // progression qui l'affiche a donc déjà compté l'erreur de planification.
+    let progression = attendre_evenement(
+        &rx,
+        &mut journal_lignes,
+        "progression en phase verification",
+        &mut |l| {
+            l.contains("\"t\":\"progres\"")
+                && l.contains("\"phase\":\"verification\"")
+                && l.contains("\"pause\":true")
+        },
+    );
+    assert!(
+        progression.contains("\"erreurs\":1"),
+        "la progression doit compter l'erreur de planification « Introuvable » dans « erreurs » (lot 7) : {}",
+        progression
+    );
+
+    envoyer(&mut garde, "reprendre\n");
+    loop {
+        match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(ligne) => journal_lignes.push(ligne),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => panic!(
+                "le moteur est muet pendant 30 s après « reprendre » ; journal :\n{}",
+                journal_lignes.join("\n")
+            ),
+        }
+    }
+    let _ = fil.join();
+    let statut = garde.enfant.wait().expect("attente du moteur");
+    garde.arme = false;
+    assert_eq!(
+        statut.code(),
+        Some(1),
+        "journal :\n{}",
+        journal_lignes.join("\n")
     );
 }

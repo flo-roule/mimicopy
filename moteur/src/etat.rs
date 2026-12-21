@@ -197,8 +197,18 @@ impl Etat {
     /// Erreur de planification ou de lecture grave : journalisée en remarque
     /// et comptabilisée pour faire échouer le code de retour final, contrairement
     /// aux remarques informatives (fichier spécial ignoré, etc.).
+    ///
+    /// Lot 7 : incrémente aussi « erreurs » (ligne « Erreurs » de la
+    /// progression, champ « erreurs » des événements progres), cohérent avec
+    /// le choix de compter comme erreurs ce qui fait échouer le code de
+    /// retour. Pas de double comptage avec les échecs de fichier : aucun site
+    /// d'appel ne correspond à un fichier de `fichiers` (liens symboliques
+    /// suivis dans plan.liens, extras miroir hors des fichiers, échecs de
+    /// planification avec return anticipé avant ajouter_fichier) et aucun
+    /// échec de fichier n'appelle erreur_planification.
     pub fn erreur_planification(&self, r: String) {
         self.erreurs_planification.fetch_add(1, Relaxed);
+        self.erreurs.fetch_add(1, Relaxed);
         self.remarque(r);
     }
 

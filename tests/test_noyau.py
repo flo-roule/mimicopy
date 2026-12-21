@@ -611,5 +611,51 @@ class TestAttenteVerrou(unittest.TestCase):
         self.assertEqual(t.etat, "annule")
 
 
+class TestEtatsEchec(unittest.TestCase):
+    """Lot 7 — « modifie » et « sans_empreinte » comptés comme des erreurs.
+
+    ETATS_ECHEC pilote le surlignage (liste des fichiers en cours et
+    historique, cs_app.py) et le filtre « Seulement les problèmes » de
+    FenetreHistorique : les deux états rejoignent l'ensemble, cohérent avec
+    le lot 2.2 qui les fait échouer la vérification. Les libellés restent
+    distingués (ETATS_FICHIER).
+    """
+
+    def setUp(self):
+        import cs_noyau
+
+        self.N = cs_noyau
+
+    def test_modifie_et_sans_empreinte_comptent_comme_des_erreurs(self):
+        for etat in ("modifie", "sans_empreinte"):
+            self.assertIn(etat, self.N.ETATS_ECHEC)
+
+    def test_les_etats_d_echec_existants_sont_conserves(self):
+        for etat in ("echec_copie", "echec_verif", "echec_nettoyage", "corrompu", "illisible"):
+            self.assertIn(etat, self.N.ETATS_ECHEC)
+
+    def test_les_etats_nominaux_ne_sont_pas_des_erreurs(self):
+        for etat in ("prevu", "copie", "verifie", "corrige", "deplace_direct", "garde"):
+            self.assertNotIn(etat, self.N.ETATS_ECHEC)
+
+    def test_chaque_etat_d_echec_a_un_libelle(self):
+        """Le surlignage affiche ETATS_FICHIER[etat] : aucun état sans libellé."""
+        for etat in self.N.ETATS_ECHEC:
+            self.assertIn(etat, self.N.ETATS_FICHIER)
+
+    def test_les_libelles_restent_distingués(self):
+        libelles = {self.N.ETATS_FICHIER[e] for e in ("modifie", "sans_empreinte", "corrompu")}
+        self.assertEqual(len(libelles), 3)
+
+    def test_evenement_fichier_modifie_rejoint_les_echecs_de_la_tache(self):
+        """Effet de bord assumé dans le noyau : Tache._evenement range tout
+        état de ETATS_ECHEC dans t.echecs (liste non relue par l'UI aujourd'hui,
+        mais cohérence de comptage)."""
+        t = self.N.Tache("verifier", [])
+        for etat in ("modifie", "sans_empreinte"):
+            t._evenement({"t": "fichier", "f": {"dst": f"/d/{etat}", "etat": etat}})
+        self.assertEqual({x["etat"] for x in t.echecs}, {"modifie", "sans_empreinte"})
+
+
 if __name__ == "__main__":
     unittest.main()
