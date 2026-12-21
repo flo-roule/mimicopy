@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquette — Refonte UI Mimicopy (libadwaita)</title>
+<style>
+/* Palette inspirée d'Adwaita (GNOME). Les contrastes réels devront être
+   recalculés à l'implémentation (WCAG 2.2 AA) — cette maquette illustre
+   la structure et la hiérarchie, pas des valeurs contractuelles. */
+:root[data-theme="light"] {
+  --fond-page: #dcd9d5; --fenetre: #f6f5f4; --carte: #ffffff;
+  --texte: #241f31; --dim: #5e5c64; --bord: rgba(36,31,49,.14);
+  --accent: #3584e4; --accent-texte: #ffffff; --lien: #1c71d8;
+  --destructif: #c01c28; --destructif-texte: #ffffff;
+  --succes: #26a269; --attention: #c64600;
+  --entree-hover: rgba(36,31,49,.06); --ombre: 0 4px 24px rgba(0,0,0,.18);
+}
+:root[data-theme="dark"] {
+  --fond-page: #14120f; --fenetre: #242424; --carte: #303030;
+  --texte: #ffffff; --dim: #b0aeb5; --bord: rgba(255,255,255,.14);
+  --accent: #3584e4; --accent-texte: #ffffff; --lien: #78aeed;
+  --destructif: #c01c28; --destructif-texte: #ffffff;
+  --succes: #3ddc84; --attention: #ffbe6f;
+  --entree-hover: rgba(255,255,255,.07); --ombre: 0 4px 24px rgba(0,0,0,.5);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 24px; background: var(--fond-page); color: var(--texte);
+  font-family: Cantarell, "Segoe UI", system-ui, sans-serif; font-size: 15px;
+  transition: background .2s, color .2s;
+}
+h1.page { font-size: 20px; margin: 0 0 4px; }
+p.sous-titre { color: var(--dim); margin: 0 0 20px; max-width: 760px; }
+#bascule {
+  position: fixed; top: 16px; right: 16px; z-index: 10;
+  background: var(--carte); color: var(--texte); border: 1px solid var(--bord);
+  border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 600;
+  cursor: pointer;
+}
+.grille { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.bloc { max-width: 100%; }
+.bloc > figcaption { color: var(--dim); font-size: 13px; margin: 0 0 8px 4px; }
+
+/* —— Chrome de fenêtre (CSD façon GNOME) —— */
+.fenetre {
+  width: 620px; max-width: calc(100vw - 48px); background: var(--fenetre);
+  border-radius: 12px; box-shadow: var(--ombre); overflow: hidden;
+  border: 1px solid var(--bord);
+}
+.fenetre.etairte { width: 720px; }
+.barre-titre {
+  display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--bord); background: var(--fenetre);
+}
+.barre-titre .titre { font-weight: 700; font-size: 14px; flex: 1; text-align: center; }
+.barre-titre .titre.grand { text-align: left; font-size: 15px; }
+.controles { display: flex; gap: 6px; }
+.controles span {
+  width: 24px; height: 24px; border-radius: 50%; display: inline-flex;
+  align-items: center; justify-content: center; font-size: 13px;
+  color: var(--dim); background: var(--entree-hover);
+}
+.contenu { padding: 18px; }
+.contenu.centre { text-align: center; padding: 32px 24px; }
+
+/* —— Composants —— */
+.carte {
+  background: var(--carte); border: 1px solid var(--bord); border-radius: 12px;
+  padding: 14px 16px; margin-bottom: 14px;
+}
+.liste-encadree {
+  background: var(--carte); border: 1px solid var(--bord); border-radius: 12px;
+  overflow: hidden; margin-bottom: 14px;
+}
+.liste-encadree .rangee {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  border-bottom: 1px solid var(--bord);
+}
+.liste-encadree .rangee:last-child { border-bottom: none; }
+.liste-encadree .rangee:hover { background: var(--entree-hover); }
+.rangee .grow { flex: 1; min-width: 0; }
+.rangee .secondaire { color: var(--dim); font-size: 13px; margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.titre-carte { font-weight: 700; margin-bottom: 2px; }
+.dim { color: var(--dim); }
+.petit { font-size: 13px; }
+.pastille {
+  display: inline-block; border-radius: 999px; padding: 2px 10px;
+  font-size: 12px; font-weight: 700; background: var(--accent); color: var(--accent-texte);
+}
+.pastille.succes { background: var(--succes); color: #06281a; }
+.pastille.neutre { background: var(--entree-hover); color: var(--dim); }
+.gros-pct { font-size: 34px; font-weight: 300; font-variant-numeric: tabular-nums; }
+.barre-progression {
+  height: 6px; border-radius: 999px; background: var(--entree-hover); overflow: hidden;
+  margin: 10px 0 14px;
+}
+.barre-progression > div { height: 100%; background: var(--accent); border-radius: 999px; }
+.grille-stats {
+  display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 6px 14px;
+  font-size: 14px; margin-top: 4px;
+}
+.grille-stats .nom { color: var(--dim); }
+.grille-stats .val { font-variant-numeric: tabular-nums; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.val.erreur { color: var(--destructif); font-weight: 600; }
+.val.ok { color: var(--succes); font-weight: 600; }
+.val.attente { color: var(--attention); font-weight: 600; }
+
+button, .bouton {
+  font: inherit; font-weight: 600; font-size: 14px; border-radius: 9px;
+  padding: 7px 16px; border: 1px solid transparent; cursor: pointer;
+  background: var(--entree-hover); color: var(--texte);
+}
+.bouton.suggere { background: var(--accent); color: var(--accent-texte); }
+.bouton.destructif { background: var(--destructif); color: var(--destructif-texte); }
+.boutonplat { background: transparent; }
+.boutonplat:hover { background: var(--entree-hover); }
+.boutons { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; }
+.interrupteur {
+  width: 40px; height: 22px; border-radius: 999px; background: var(--accent);
+  position: relative; flex: none;
+}
+.interrupteur::after {
+  content: ""; position: absolute; top: 3px; right: 3px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff;
+}
+.icone-app {
+  width: 96px; height: 96px; border-radius: 24px; margin: 0 auto 14px;
+  background: linear-gradient(135deg, #3584e4, #9141ac);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 44px; color: #fff;
+}
+.icone-app.petite { width: 56px; height: 56px; border-radius: 14px; font-size: 26px; margin: 0; }
+.statut-vide { padding: 36px 24px; text-align: center; }
+.statut-vide .icone-grande { font-size: 64px; opacity: .55; margin-bottom: 10px; }
+.statut-vide h2 { margin: 0 0 6px; font-size: 20px; }
+.statut-vide p { color: var(--dim); max-width: 380px; margin: 0 auto 18px; }
+.section-version { margin-bottom: 18px; }
+.section-version h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 17px; }
+.section-version ul { margin: 0; padding-left: 20px; color: var(--texte); }
+.section-version li { margin-bottom: 5px; }
+.detail-entree { color: var(--dim); font-size: 13px; margin-top: 3px; }
+.detail-entree .restaurable { color: var(--attention); font-weight: 600; }
+.detail-entree .supprimable { color: var(--succes); font-weight: 600; }
+code { font-family: "Cascadia Code", "Source Code Pro", monospace; font-size: .92em;
+  background: var(--entree-hover); padding: 1px 5px; border-radius: 5px; }
+.sparkline { width: 100%; height: 44px; display: block; margin: 6px 0 2px; }
+@media (max-width: 700px) {
+  .grille-stats { grid-template-columns: auto 1fr; }
+  .fenetre, .fenetre.etairte { width: 100%; }
+}
+</style>
+</head>
+<body>
+<button id="bascule" onclick="basculer()">Thème : clair</button>
+<h1 class="page">Maquette — refonte UI Mimicopy (direction libadwaita)</h1>
+<p class="sous-titre">Proposition de habillage pour validation avant tout code.
+Structure fidèle à l'existant (mêmes informations, mêmes actions, mêmes défauts sûrs) ;
+seuls le chrome, l'espacement, la hiérarchie et la microcopie changent.
+Données fictives réalistes. Les contrastes définitifs seront recalculés à l'implémentation (WCAG 2.2 AA).</p>
+
+<div class="grille">
+
+<!-- 1. Fenêtre principale, opération en cours -->
+<figure class="bloc">
+<figcaption>1. Fenêtre principale — opération en cours</figcaption>
+<div class="fenetre etairte">
+  <div class="barre-titre">
+    <span class="icone-app petite" style="width:28px;height:28px;border-radius:8px;font-size:15px;">⧉</span>
+    <span class="titre grand">Mimicopy</span>
+    <span class="controles"><span>–</span><span>□</span><span>✕</span></span>
+  </div>
+  <div class="contenu">
+    <div class="carte">
+      <div style="display:flex;align-items:baseline;gap:12px;">
+        <div class="grow" style="flex:1;min-width:0;">
+          <div class="titre-carte">Copie vers <code>/media/florent/USB</code></div>
+          <div class="dim petit">Phase : vérification des empreintes — <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;">Documents/2026/vacances/IMG_4021.jpg</span></div>
+        </div>
+        <div class="gros-pct">68&nbsp;%</div>
+      </div>
+      <div class="barre-progression"><div style="width:68%"></div></div>
+      <svg class="sparkline" viewBox="0 0 600 44" preserveAspectRatio="none" aria-hidden="true">
+        <polyline points="0,40 60,38 120,30 180,32 240,22 300,24 360,14 420,18 480,10 540,12 600,6"
+          fill="none" stroke="var(--accent)" stroke-width="2" opacity="0.8"/>
+      </svg>
+      <div class="grille-stats">
+        <span class="nom">Fichiers</span><span class="val">142 / 209</span>
+        <span class="nom">Données</span><span class="val">1,2 Go / 1,8 Go</span>
+        <span class="nom">Débit</span><span class="val">84 Mo/s</span>
+        <span class="nom">Temps</span><span class="val">00:42 restant</span>
+        <span class="nom">Erreurs</span><span class="val ok">0</span>
+        <span class="nom">Attente</span><span class="val">—</span>
+      </div>
+      <div class="boutons" style="justify-content:flex-start;">
+        <button class="boutonplat">Pause</button>
+        <button class="boutonplat">Débit : illimité ▾</button>
+        <span style="flex:1"></span>
+        <button class="boutonplat">Annuler</button>
+      </div>
+    </div>
+    <div class="liste-encadree">
+      <div class="rangee" style="font-weight:700;">À suivre <span class="pastille neutre" style="margin-left:auto;">2</span></div>
+      <div class="rangee"><span class="grow">Déplacement vers <code>~/Archives</code><div class="secondaire">37 fichiers — 212 Mo</div></span><span class="interrupteur" title="File en pause"></span></div>
+      <div class="rangee"><span class="grow">Vérification de <code>~/Documents</code><div class="secondaire">1 204 fichiers</div></span></div>
+    </div>
+    <div class="dim petit">▸ Fichiers traités (142)</div>
+  </div>
+</div>
+</figure>
+
+<!-- 2. Fenêtre principale, état vide -->
+<figure class="bloc">
+<figcaption>2. Fenêtre principale — état vide (StatusPage)</figcaption>
+<div class="fenetre">
+  <div class="barre-titre">
+    <span class="titre grand">Mimicopy</span>
+    <span class="controles"><span>–</span><span>□</span><span>✕</span></span>
+  </div>
+  <div class="statut-vide">
+    <div class="icone-grande">⧉</div>
+    <h2>Aucune opération en cours</h2>
+    <p>Copiez ou déplacez des fichiers depuis Fichiers (clic droit), ou collez-les ici pour démarrer une copie vérifiée par empreinte.</p>
+    <button class="bouton suggere">Coller des fichiers</button>
+  </div>
+</div>
+</figure>
+
+<!-- 3. Dialogue sauvegardes orphelines -->
+<figure class="bloc">
+<figcaption>3. Dialogue « Sauvegardes orphelines » — détail désormais visible, accords corrects</figcaption>
+<div class="fenetre">
+  <div class="barre-titre">
+    <span class="titre">Sauvegardes orphelines</span>
+    <span class="controles"><span>✕</span></span>
+  </div>
+  <div class="contenu">
+    <div class="titre-carte" style="font-size:17px;">2 sauvegardes orphelines trouvées dans la destination</div>
+    <p class="dim" style="margin:6px 0 12px;">Ces fichiers restent d'une opération interrompue : ils contiennent peut-être la seule copie d'un original.</p>
+    <div class="liste-encadree">
+      <div class="rangee"><span class="grow"><code>.photo.jpg.mimicopy-backup-4242-1700000000-1</code>
+        <div class="detail-entree">→ photo.jpg — <span class="restaurable">destination absente : restaurable</span> (2,4 Mo)</div></span></div>
+      <div class="rangee"><span class="grow"><code>.note.txt.mimicopy-backup-4242-1700000000-2</code>
+        <div class="detail-entree">→ note.txt — <span class="supprimable">destination présente : supprimable</span> (12 Ko)</div></span></div>
+    </div>
+    <p class="dim petit" style="margin:0;">« Restaurer » installe chaque sauvegarde vers sa destination, uniquement si celle-ci est absente : aucun fichier existant n'est écrasé. « Supprimer » ne touche que les sauvegardes dont la destination est un fichier présent.</p>
+    <div class="boutons">
+      <button class="bouton suggere">Ignorer</button>
+      <button class="boutonplat">Restaurer 1 original absent</button>
+      <button class="bouton destructif">Supprimer 1 sauvegarde…</button>
+    </div>
+  </div>
+</div>
+</figure>
+
+<!-- 4. Dialogue de confirmation -->
+<figure class="bloc">
+<figcaption>4. Confirmation de suppression — Annuler par défaut</figcaption>
+<div class="fenetre" style="width:480px;">
+  <div class="barre-titre">
+    <span class="titre">Confirmation</span>
+    <span class="controles"><span>✕</span></span>
+  </div>
+  <div class="contenu">
+    <div class="titre-carte" style="font-size:17px;">Supprimer définitivement 1 sauvegarde ?</div>
+    <p class="dim" style="margin:6px 0 0;">Cette action est irréversible. Seule la sauvegarde dont la destination est présente sera supprimée ; les autres seront conservées.</p>
+    <div class="boutons">
+      <button class="bouton suggere">Annuler</button>
+      <button class="bouton destructif">Supprimer 1 sauvegarde</button>
+    </div>
+  </div>
+</div>
+</figure>
+
+<!-- 5. À propos -->
+<figure class="bloc">
+<figcaption>5. Fenêtre « À propos » (style Adw.AboutDialog)</figcaption>
+<div class="fenetre" style="width:420px;">
+  <div class="barre-titre">
+    <span class="titre">À propos</span>
+    <span class="controles"><span>✕</span></span>
+  </div>
+  <div class="contenu centre">
+    <div class="icone-app">⧉</div>
+    <div style="font-size:24px;font-weight:800;">Mimicopy</div>
+    <div class="dim" style="margin:2px 0 12px;">Version 2.2</div>
+    <p class="dim" style="margin:0 auto 16px;max-width:320px;">Copies et déplacements vérifiés par empreinte : file d'attente, reprise des copies interrompues, vérification et historique.</p>
+    <div class="boutons" style="justify-content:center;">
+      <button class="boutonplat">Licence</button>
+      <button class="bouton suggere">Voir les nouveautés</button>
+    </div>
+    <p class="dim petit" style="margin:16px 0 0;">© 2026 flo-roule — Licence MIT</p>
+  </div>
+</div>
+</figure>
+
+<!-- 6. Notes de version -->
+<figure class="bloc">
+<figcaption>6. Fenêtre « Notes de version » — sections en cartes, badge de version installée</figcaption>
+<div class="fenetre">
+  <div class="barre-titre">
+    <span class="titre">Notes de version</span>
+    <span class="controles"><span>✕</span></span>
+  </div>
+  <div class="contenu" style="max-height:420px;overflow:auto;">
+    <div class="section-version carte">
+      <h3>2.2 <span class="pastille">Version installée</span></h3>
+      <ul>
+        <li>Protections contre les pertes de données : destination préexistante conservée tant que la copie n'est pas vérifiée.</li>
+        <li>Sauvegardes orphelines <code>.mimicopy-backup-*</code> détectées et proposées à la restauration ou à la suppression (avec confirmation).</li>
+        <li>Verrou interprocessus par destination : deux opérations sur le même chemin ne se chevauchent plus.</li>
+        <li>Notes de version consultables dans l'application.</li>
+      </ul>
+    </div>
+    <div class="section-version carte">
+      <h3>2.1</h3>
+      <ul>
+        <li>Moteur de copie en Rust, sans dépendance externe (empreintes BLAKE2b et SHA-256).</li>
+        <li>File d'attente, courbe de débit en temps réel, historique avec reprise.</li>
+      </ul>
+    </div>
+    <div class="section-version carte">
+      <h3>2.0</h3>
+      <ul><li>Réécriture de l'application en Python avec interface graphique.</li></ul>
+    </div>
+  </div>
+</div>
+</figure>
+
+</div>
+
+<script>
+function basculer() {
+  const racine = document.documentElement;
+  const sombre = racine.dataset.theme === "dark";
+  racine.dataset.theme = sombre ? "light" : "dark";
+  document.getElementById("bascule").textContent = "Thème : " + (sombre ? "clair" : "sombre");
+}
+if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) basculer();
+</script>
+</body>
+</html>
