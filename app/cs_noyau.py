@@ -480,6 +480,26 @@ def actions_backups(question):
     }
 
 
+def pluriel(n, singulier, pluriel=None):
+    """Libellé avec compte accordé en nombre : « 1 sauvegarde »,
+    « 2 sauvegardes » (0 → singulier, usage français courant). Fonction PURE.
+
+    `pluriel` permet les pluriels irréguliers (« original absent » →
+    « originaux absents ») ; par défaut un « s » est ajouté.
+    """
+    if n <= 1:
+        return f"{n} {singulier}"
+    return f"{n} {pluriel if pluriel is not None else singulier + 's'}"
+
+
+def accord(n, singulier, pluriel=None):
+    """Accord d'un adjectif ou d'un verbe avec un compte, SANS le nombre :
+    singulier pour 0 ou 1, pluriel au-delà. Fonction PURE."""
+    if n <= 1:
+        return singulier
+    return pluriel if pluriel is not None else singulier + "s"
+
+
 def libelles_confirmation_suppression(n):
     """Lot 10 (revue 10b, M4) — libellés du dialogue de confirmation de
     suppression des backups, calculés en fonction PURE (testables sans GTK).
@@ -489,13 +509,54 @@ def libelles_confirmation_suppression(n):
     tronquée. Le dialogue (cs_app.DialogueConfirmationSuppression) ne fait
     qu'afficher ces libellés ; le flux GTK lui-même (défaut Annuler, Échap,
     confirmation) est vérifié par smoke test manuel sur display réel,
-    non automatisé.
+    non automatisé. Accords en nombre via pluriel() (défaut UI 3) :
+    « 1 sauvegarde » / « N sauvegardes ».
     """
     return {
-        "titre": f"Supprimer définitivement {n} sauvegarde(s) ?",
-        "bouton_confirmer": f"Supprimer {n} sauvegarde(s)",
+        "titre": f"Supprimer définitivement {pluriel(n, 'sauvegarde')} ?",
+        "bouton_confirmer": f"Supprimer {pluriel(n, 'sauvegarde')}",
         "bouton_annuler": "Annuler",
     }
+
+
+def libelles_backups(actions):
+    """Défaut UI 3 — libellés du DialogueBackups calculés en fonction PURE
+    (testables sans GTK) à partir du dict renvoyé par actions_backups()
+    (compteurs EXHAUSTIFS du moteur). Accords en nombre corrects :
+    « 1 sauvegarde orpheline… trouvée », « 28 sauvegardes orphelines…
+    trouvées », « Restaurer 1 original absent », « Supprimer 2 sauvegardes… ».
+
+    Clés toujours présentes : « titre ». Clés présentes seulement si le
+    compteur correspondant est non nul : « restaurer » + « bouton_restaurer",
+    « supprimer » + « bouton_supprimer », « protegees ».
+    """
+    total = actions["total"]
+    n_restaurer = actions["n_restaurer"]
+    n_supprimer = actions["n_supprimer"]
+    n_protegees = actions["n_protegees"]
+    libelles = {
+        "titre": (f"{pluriel(total, 'sauvegarde orpheline', 'sauvegardes orphelines')} "
+                  f".mimicopy-backup-* {accord(total, 'trouvée', 'trouvées')} "
+                  "dans la destination."),
+    }
+    if n_restaurer:
+        libelles["restaurer"] = (f"« Restaurer » installe {pluriel(n_restaurer, 'sauvegarde')} "
+                                 "vers sa destination, uniquement si celle-ci est absente : "
+                                 "aucun fichier existant n'est écrasé.")
+        libelles["bouton_restaurer"] = f"Restaurer {pluriel(n_restaurer, 'original absent', 'originaux absents')}"
+    if n_supprimer:
+        libelles["supprimer"] = (f"« Supprimer » (confirmation demandée) ne supprime que "
+                                 f"{pluriel(n_supprimer, 'sauvegarde')} dont la destination "
+                                 "existe en fichier régulier. Celles dont la destination est "
+                                 "absente (seule copie de l'original) ou non fichier (dossier, "
+                                 "lien…) sont conservées, même en cas de suppression.")
+        libelles["bouton_supprimer"] = f"Supprimer {pluriel(n_supprimer, 'sauvegarde')}…"
+    if n_protegees:
+        libelles["protegees"] = (f"{pluriel(n_protegees, 'sauvegarde protégée', 'sauvegardes protégées')} "
+                                 f"(destination non fichier) "
+                                 f"{accord(n_protegees, 'ne sera touchée', 'ne seront touchées')} "
+                                 "par aucune action.")
+    return libelles
 
 
 class Tache:
