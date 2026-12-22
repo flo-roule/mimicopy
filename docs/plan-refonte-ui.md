@@ -130,6 +130,27 @@ utilisateur touchée, captures avant/après).
   exécution (vraie classe + fausse tâche enregistreuse) et pins de tests
   mis à jour en conséquence.
 
+- **Revue R2 — écarts du dialogue backups et de FenetreColler** (validés
+  par l'utilisateur) : (1) pas de couleurs sémantiques dans les lignes de
+  détail (« restaurable » / « supprimable ») — emphase portée par la
+  graisse du texte, car les couleurs du thème Yaru sont sous le seuil WCAG
+  AA (orange #f99b11 = 2,16:1, vert #109b26 = 3,66:1 sur fond clair, contre
+  4,5:1 exigé ; re-calculé indépendamment par la revue) ; (2) pas de barre
+  de titre ni de bouton ✕ sur le dialogue flottant — style natif libadwaita,
+  cohérent avec les dialogues migrés en R1 ; fermeture par les boutons
+  (Ignorer a le même effet que ✕) et par Échap, titre posé pour l'alt-tab ;
+  (3) nom de sauvegarde en chasse fixe (`.cs-mono`) sans fond teinté,
+  ellipsé s'il est long ; (4) boutons d'action dans l'extra-child
+  (Adw.WrapBox) plutôt qu'en barre de réponses native — contrainte du
+  contrat « Supprimer n'envoie rien et ouvre la confirmation par-dessus » ;
+  (5) ligne de détail enveloppée plutôt qu'ellipsée (plus d'information
+  visible à 360 px) ; (6) liste bornée à 360 px de haut pour garder
+  explications et boutons visibles ; (7) FenetreColler : Échap-pour-fermer
+  ajouté (cohérence clavier R1) et favoris ellipsés (infobulle = chemin
+  complet). Preuves : routage vérifié par exécution (63 checks de la revue,
+  aucun double envoi), focus initial natif prouvé, largeur minimale
+  mesurée 300 px ≤ 360.
+
 ## Questions ouvertes pour l'utilisateur
 
 1. Validation de la maquette (structure, hiérarchie, microcopie) —

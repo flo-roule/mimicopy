@@ -85,6 +85,28 @@ CSS = """
 }
 /* Intérieur des cartes (la classe native .card d'Adwaita a padding: 0). */
 .cs-carte-contenu { padding: 14px 16px; }
+/* Lot R2 — DialogueBackups (maquette écran 3) : nom de sauvegarde en
+   chasse fixe (l'équivalent du <code> de la maquette), et ligne de détail
+   « restaurable » en GRAS (couleur de texte par défaut du thème).
+   AUCUNE couleur de texte introduite : mesuré avec la méthode de
+   tools/mesure-contrastes.py (couleurs nommées résolues sur widgets
+   réalisés + composition alpha + formule WCAG), toute couleur sémantique
+   en petit texte échoue WCAG AA sur au moins un thème réel :
+   - thème libadwaita par défaut : @warning_color passe (pire 5,96:1 clair,
+     6,67:1 sombre) ;
+   - thème Yaru (session Ubuntu de l'utilisateur, valeurs lues dans le
+     gresource du thème et résolues par lookup_color) : @warning_color =
+     #f99b11 → 2,2:1 sur fond clair, @success_color = #109b26 → 3,7:1 :
+     SOUS LE SEUIL AA de 4,5:1.
+   L'emphase « restaurable » est donc portée par la graisse et la couleur
+   de texte par défaut (contraste garanti par le thème, mesuré ≥ 8,6:1 en
+   R1 pour @card_fg_color), jamais par une couleur ; l'information est
+   portée par le texte (« destination absente : restaurable »). Écarts
+   assumés par rapport à la maquette (qui colorait restaurable en orange
+   et supprimable en vert en précisant que ses couleurs sont
+   illustratives) : déclarés dans le rapport du lot R2. */
+.cs-mono { font-family: monospace; }
+.cs-restaurable { font-weight: 600; }
 """
 
 
@@ -108,6 +130,20 @@ def marges(w, m=18):
     w.set_margin_start(m)
     w.set_margin_end(m)
     return w
+
+
+def bouton(texte, classe=None):
+    """Bouton dont le libellé s'ENVELOPPE (lot R2, reflow 360 px CA-R4) :
+    un Gtk.Button(label=…) rapporte la largeur TOTALE du texte comme
+    largeur minimale, ce qui imposerait au dialogue une largeur minimale
+    égale au bouton le plus long ; avec un label enveloppé, la largeur
+    minimale est celle du mot le plus long et le texte reste entièrement
+    visible (pas d'ellipse sur un libellé qui indique un compte)."""
+    b = Gtk.Button()
+    b.set_child(lbl(texte, xalign=0.5, wrap=True))
+    if classe:
+        b.add_css_class(classe)
+    return b
 
 
 def fermer_sur_echap(fenetre):
@@ -525,7 +561,7 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
             elif t.question["q"] == "miroir":
                 DialogueMiroir(self, t, t.question).present(self)
             elif t.question["q"] == "backups":
-                DialogueBackups(self, t, t.question).present()
+                DialogueBackups(self, t, t.question).present(self)
         return True
 
     def terminer(self, t):
@@ -761,27 +797,71 @@ class DialogueMiroir(Adw.AlertDialog):
             self.tache.repondre("miroir", r)
 
 
-class DialogueBackups(Gtk.Window):
-    """Lot 10 — sauvegardes orphelines `.mimicopy-backup-*` dans la destination.
+class DialogueBackups(Adw.AlertDialog):
+    """Lot R2 — sauvegardes orphelines `.mimicopy-backup-*` dans la
+    destination, migré en Adw.AlertDialog (était un Gtk.Window modal
+    620 px), style maquette écran 3.
 
-    Rend impossible une action destructive ambiguë : chaque bouton indique
-    combien de fichiers seront touchés (compteurs EXHAUSTIFS du moteur,
-    pas la liste tronquée à 100 entrées — revue 10, F), le texte dit
-    lesquels sont protégés, « Ignorer » est l'action suggérée et par défaut,
-    et fermer la fenêtre (croix, Échap) équivaut à « Ignorer » — cette
-    question n'annule jamais l'opération. Le clic sur « Supprimer » n'envoie
-    RIEN au moteur : il ouvre un dialogue de confirmation séparé
-    (DialogueConfirmationSuppression, revue 10, F). Les règles de sécurité
-    sont appliquées par le moteur ; l'interface ne fait que les refléter
-    (N.actions_backups).
-    """
+    Contrat strictement préservé : mêmes informations (compteurs
+    EXHAUSTIFS du moteur pilotant les libellés, liste tronquée à 100
+    entrées avec ligne de détail par entrée), même routage vers le moteur
+    via Tache.repondre (« backups », restaurer/supprimer/ignorer),
+    « Ignorer » action suggérée ET par défaut, fermer (croix, Échap)
+    équivaut à « Ignorer » — cette question n'annule jamais l'opération —,
+    et le clic sur « Supprimer » n'envoie RIEN : il ouvre
+    DialogueConfirmationSuppression PAR-DESSUS ce dialogue, seule sa
+    confirmation envoyant « backups supprimer » via la garde « repondu »
+    de CE dialogue. Les règles de sécurité sont appliquées par le moteur ;
+    l'interface ne fait que les refléter (N.actions_backups, libellés par
+    les fonctions pures N.libelles_backups / N.pluriel, inchangées).
+
+    Choix de conception (chaque point vérifié par sonde sur backend
+    broadway headless, gtk4-broadwayd) :
+    - PAS de réponses natives d'Adw.AlertDialog : une réponse native ferme
+      automatiquement le dialogue (sonde : clic sur une réponse → signaux
+      « closed » puis « response »). Or « Supprimer » doit ouvrir la
+      confirmation sans fermer ce dialogue ni rien envoyer. Les trois
+      actions sont donc des boutons personnalisés dans l'extra-child.
+    - Rangée de boutons RESPONSIVE (CA-R4) : Adw.WrapBox (libadwaita
+      1.9) passe à la ligne quand la largeur manque (sonde : à 372 px,
+      « Supprimer » passe déjà à la ligne ; largeur minimale mesurée du
+      dialogue : 300 px ≤ 360). L'ancien alignement à droite est conservé
+      (justify = RIGHT).
+    - Échap/fermeture = « Ignorer » : AdwDialog ferme nativement sur Échap
+      (sonde : action window.close de la fenêtre interne) et émet « closed »
+      sur TOUT chemin de fermeture (croix, Échap, close()) ; le
+      gestionnaire « closed » envoie « ignorer » si aucune réponse n'a été
+      donnée. La garde « repondu » garantit exactement un envoi au moteur,
+      quel que soit le chemin.
+    - Défaut = « Ignorer » : widget par défaut du dialogue (Entrée l'active,
+      set_default_widget natif d'Adw.Dialog) ET focus initial via la
+      propriété native « focus-widget » d'Adw.Dialog (set_focus, existe
+      depuis libadwaita 1.5), déclarée dans __init__ : le dialogue donne le
+      focus à ce widget lors de sa présentation — vérifié par exécution
+      (broadway, dialogue présenté seul) : après present(),
+      b_ignorer.has_focus() est vrai et get_focus() rend le bouton.
+      Chaîne Tab mesurée par exécution (déplacement de focus natif,
+      gtk_widget_move_focus répliqué) : Ignorer → Restaurer → Supprimer →
+      rows de la liste (ListBoxRow focusables, dans l'ordre de la liste) →
+      retour à Ignorer ; Maj+Tab inverse le cycle. L'en-tête du dialogue
+      (gizmo natif invisible, sans bouton fermer) n'entre pas dans la chaîne.
+    - Acquis fix-ui préservé sous une forme adaptée : la liste défile dans
+      une ScrolledWindow à hauteur minimale de 240 px (set_min_content_height,
+      bornée à 360 px pour que les explications et les boutons restent
+      visibles), et la ligne de détail de chaque entrée est un label
+      ENVELOPPÉ (wrap) — jamais coupée, lisible à 360 px sans défilement
+      horizontal (l'ancienne version l'ellipsait sur une ligne).
+    - Confirmation PAR-DESSUS ce dialogue : present(parent=self) — sonde :
+      la fenêtre de la confirmation est transitoire pour la fenêtre de ce
+      dialogue, modale, et prend le focus ; à sa fermeture, ce dialogue
+      reste intact."""
 
     def __init__(self, parent, tache, q):
-        super().__init__(title="Sauvegardes orphelines", transient_for=parent, modal=True)
+        super().__init__()
         self.tache = tache
-        self.set_default_size(620, -1)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
+        self.repondu = False
+        self._confirmation = None
+        self.set_title("Sauvegardes orphelines")
         actions = N.actions_backups(q)
         # Libellés calculés en fonction pure (N.libelles_backups, défaut UI 3 :
         # accords en nombre « 1 sauvegarde » / « N sauvegardes »), testés sans
@@ -791,36 +871,45 @@ class DialogueBackups(Gtk.Window):
         n_restaurer = actions["n_restaurer"]    # exhaustif (n_absentes)
         n_supprimer = actions["n_supprimer"]    # exhaustif (n_presentes)
         n_protegees = actions["n_protegees"]
-        b.append(lbl(libelles["titre"], "heading", wrap=True))
-        b.append(lbl("Ces fichiers restent d'une opération interrompue : ils contiennent "
-                     "peut-être la seule copie d'un original.", wrap=True))
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        # Défaut UI 1 : sans hauteur minimale, la ScrolledWindow ne recevait que
-        # ~47 px à la taille par défaut et la ligne de détail de chaque entrée
-        # (destination + état de sécurité) était allouée sous la coupe, jamais
-        # dessinée. 240 px rend lisibles sans manipulation les 1 à 3 premières
-        # entrées (même avec de grandes polices) ; au-delà la liste défile
-        # (scrollbar verticale).
+        self.set_heading(libelles["titre"])
+        self.set_body("Ces fichiers restent d'une opération interrompue : ils contiennent "
+                      "peut-être la seule copie d'un original.")
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.set_extra_child(b)
+        # Liste encadrée (maquette écran 3) : chaque entrée sur deux lignes,
+        # nom en chasse fixe puis ligne de détail TOUJOURS visible
+        # (destination + état de sécurité + taille + date).
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # Acquis fix-ui (défaut UI 1) préservé : sans hauteur minimale, la
+        # zone de liste était allouée sous la coupe et la ligne de détail
+        # jamais dessinée. 240 px rend lisibles sans manipulation les 1 à 3
+        # premières entrées ; au-delà la liste défile (bornée à 360 px pour
+        # garder explications et boutons visibles).
         sw.set_min_content_height(240)
-        lb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sw.set_max_content_height(360)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        lb.add_css_class("boxed-list")
         for e in (q.get("liste") or []):
             if not isinstance(e, dict):
                 continue
             r = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            r.append(lbl(e.get("backup", "?"), ellipsize=Pango.EllipsizeMode.MIDDLE))
+            marges(r, 10)
+            r.append(lbl(e.get("backup", "?"), "cs-mono",
+                         ellipsize=Pango.EllipsizeMode.MIDDLE))
             if e.get("absente") is True:
-                etat, classe = "destination absente : restaurable", "cs-attente"
+                etat, classe = "destination absente : restaurable", "cs-restaurable"
             elif e.get("supprimable") is True:
                 etat, classe = "destination présente (fichier) : supprimable", "dim-label"
             else:
                 etat, classe = "protégée (destination non fichier ou état inconnu)", "dim-label"
             r.append(lbl(f"→ {e.get('destination', '?')} — {etat} "
                          f"({N.fmt_taille(e.get('taille'))}, {N.fmt_date(e.get('date'))})",
-                         f"caption {classe}", ellipsize=Pango.EllipsizeMode.MIDDLE))
+                         f"caption {classe}", wrap=True))
             lb.append(r)
         if total > len(q.get("liste") or []):
-            lb.append(lbl(f"… et {N.pluriel(total - len(q.get('liste') or []), 'autre')}",
-                          "dim-label"))
+            lb.append(marges(lbl(f"… et {N.pluriel(total - len(q.get('liste') or []), 'autre')}",
+                                 "dim-label"), 10))
         sw.set_child(lb)
         b.append(sw)
         # Ce que chaque action fera — et ne fera pas (compteurs exhaustifs).
@@ -830,46 +919,61 @@ class DialogueBackups(Gtk.Window):
             b.append(lbl(libelles["supprimer"], "dim-label", wrap=True))
         if n_protegees:
             b.append(lbl(libelles["protegees"], "dim-label", wrap=True))
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        ignorer = Gtk.Button(label="Ignorer")
-        ignorer.add_css_class("suggested-action")
-        ignorer.connect("clicked", lambda *_: self.repondre("ignorer"))
-        bb.append(ignorer)
+        # Rangée de boutons responsive (CA-R4) : Adw.WrapBox empile les
+        # boutons sur plusieurs lignes quand la largeur manque.
+        wb = Adw.WrapBox()
+        wb.set_justify(Gtk.Justification.RIGHT)
+        wb.set_child_spacing(8)
+        wb.set_line_spacing(8)
+        self.b_ignorer = bouton("Ignorer", "suggested-action")
+        self.b_ignorer.connect("clicked", lambda *_: self.repondre("ignorer"))
+        wb.append(self.b_ignorer)
         if n_restaurer:
-            restaurer = Gtk.Button(label=libelles["bouton_restaurer"])
-            restaurer.connect("clicked", lambda *_: self.repondre("restaurer"))
-            bb.append(restaurer)
+            self.b_restaurer = bouton(libelles["bouton_restaurer"])
+            self.b_restaurer.connect("clicked", lambda *_: self.repondre("restaurer"))
+            wb.append(self.b_restaurer)
         if n_supprimer:
-            supprimer = Gtk.Button(label=libelles["bouton_supprimer"])
-            supprimer.add_css_class("destructive-action")
+            self.b_supprimer = bouton(libelles["bouton_supprimer"], "destructive-action")
             # Revue 10 (F) : le clic n'envoie rien — il ouvre la confirmation.
-            supprimer.connect("clicked", lambda *_: self.confirmer_suppression(n_supprimer))
-            bb.append(supprimer)
-        b.append(bb)
-        self.set_default_widget(ignorer)
-        self.repondu = False
-        self.connect("close-request", lambda *_: (self.repondre("ignorer"), False)[1])
-        # Échap = ignorer (fermer_sur_echap détruirait sans répondre : le
-        # moteur attendrait indéfiniment sa réponse).
-        def touche(_c, key, _code, _state):
-            if key == Gdk.KEY_Escape:
-                self.repondre("ignorer")
-                return True
-            return False
-        cle = Gtk.EventControllerKey()
-        cle.connect("key-pressed", touche)
-        self.add_controller(cle)
+            self.b_supprimer.connect("clicked", lambda *_: self.confirmer_suppression(n_supprimer))
+            wb.append(self.b_supprimer)
+        b.append(wb)
+        # Fermeture (croix, Échap — natifs AdwDialog) = « Ignorer » : le
+        # signal « closed » couvre tous les chemins de fermeture.
+        self.connect("closed", self._sur_closed)
+        # Défaut = « Ignorer » : widget par défaut (Entrée) + focus initial
+        # via la propriété native « focus-widget » d'Adw.Dialog (set_focus,
+        # libadwaita ≥ 1.5) : déclarée ici, le dialogue focusse ce widget à
+        # sa présentation (vérifié par exécution sur broadway).
+        self.set_default_widget(self.b_ignorer)
+        self.set_focus(self.b_ignorer)
+
+    def _sur_closed(self, *_):
+        """Échap / croix / fermeture : équivaut à « Ignorer » — rien d'autre
+        n'est envoyé. Si une réponse a déjà été donnée (garde « repondu »,
+        y compris via la confirmation de suppression), ne rien faire."""
+        if not self.repondu:
+            self.repondu = True
+            self.tache.repondre("backups", "ignorer")
 
     def confirmer_suppression(self, n_supprimer):
-        """Revue 10 (F) : ouvre le dialogue de confirmation séparé ; seule sa
-        confirmation enverra « backups supprimer » au moteur."""
-        DialogueConfirmationSuppression(self, n_supprimer).present(self)
+        """Revue 10 (F) : ouvre le dialogue de confirmation séparé
+        PAR-DESSUS ce dialogue (present(parent=self)) ; seule sa
+        confirmation enverra « backups supprimer » au moteur, via la garde
+        « repondu » de ce dialogue. Garde anti-double : une confirmation
+        déjà ouverte n'en ouvre pas une seconde."""
+        if self._confirmation is not None:
+            return
+        d = DialogueConfirmationSuppression(self, n_supprimer)
+        self._confirmation = d
+        d.connect("closed", lambda *_: setattr(self, "_confirmation", None))
+        d.present(self)
 
     def repondre(self, r):
         if not self.repondu:
             self.repondu = True
             self.tache.repondre("backups", r)
-        self.destroy()
+        self.close()
 
 
 class DialogueConfirmationSuppression(Adw.AlertDialog):
@@ -917,7 +1021,17 @@ class DialogueConfirmationSuppression(Adw.AlertDialog):
 class FenetreColler(Gtk.ApplicationWindow):
     """Lit les fichiers copiés (Ctrl+C) ou coupés (Ctrl+X) dans Fichiers et les
     colle avec vérification. Le presse-papiers n'est lisible que par une
-    fenêtre active : c'est pour cela que cette fenêtre s'ouvre."""
+    fenêtre active : c'est pour cela que cette fenêtre s'ouvre.
+
+    Lot R2 — chrome au style Adw coherent avec le reste de l'application
+    (outiller_fenetre : Adw.ToolbarView + Adw.HeaderBar native, comme Notes
+    et Licence au lot R1) ; actions et routage STRICTEMENT inchangés
+    (lecture du presse-papiers au « map », radio Copier/Déplacer, destinations
+    favorites, « Choisir un dossier… », lancer() → app.ajouter(N.Tache)).
+    Contenu dans une ScrolledWindow sans défilement horizontal et libellés
+    de favoris ellipsés (infobulle = chemin complet) pour le reflow 360 px
+    (CA-R4). Échap ferme la fenêtre (cohérent avec les fenêtres du lot R1 ;
+    aucune réponse moteur n'est en jeu ici)."""
 
     def __init__(self, app, dest=None):
         super().__init__(application=app, title="Coller avec Mimicopy")
@@ -925,8 +1039,12 @@ class FenetreColler(Gtk.ApplicationWindow):
         self.dest = dest
         self.chemins = []
         self.set_default_size(520, -1)
+        vue = outiller_fenetre(self, "Coller")
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        vue.set_content(sw)
         b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
+        sw.set_child(b)
         self.l_info = lbl("Lecture du presse-papiers…", "heading", wrap=True)
         b.append(self.l_info)
         self.l_liste = lbl("", "dim-label", wrap=True)
@@ -941,13 +1059,18 @@ class FenetreColler(Gtk.ApplicationWindow):
         b.append(lbl("Vers :", "dim-label"))
         self.boite_dest = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3)
         for fav in N.charger_config()["favoris"]:
-            bt = Gtk.Button(label=os.path.basename(fav.rstrip("/")) or fav, tooltip_text=fav)
+            # Libellé ellipsé (infobulle = chemin complet) : un nom de
+            # favori long ne doit pas imposer sa largeur (reflow 360 px).
+            bt = Gtk.Button(tooltip_text=fav)
+            bt.set_child(lbl(os.path.basename(fav.rstrip("/")) or fav,
+                             ellipsize=Pango.EllipsizeMode.END))
             bt.connect("clicked", lambda _b, d=fav: self.lancer(d))
             self.boite_dest.append(bt)
         autre = Gtk.Button(label="Choisir un dossier…")
         autre.connect("clicked", lambda *_: choisir_dossier(self, "Coller vers…", self.lancer))
         self.boite_dest.append(autre)
         b.append(self.boite_dest)
+        fermer_sur_echap(self)
         self.connect("map", lambda *_: GLib.timeout_add(150, self.lire))
 
     def lire(self):
