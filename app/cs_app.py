@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Mimicopy — application GTK 4.
 
-  mimicopy copier   [--vers DOSSIER] [--miroir] FICHIER...
-  mimicopy deplacer [--vers DOSSIER] FICHIER...
+  mimicopy copier   [--vers DOSSIER] [--miroir] [--simulation] FICHIER...
+  mimicopy deplacer [--vers DOSSIER] [--simulation] FICHIER...
   mimicopy verifier CHEMIN...
   mimicopy --file | --historique | --preferences | --coller | --a-propos | --notes-version
 
 Une seule instance tourne : les lancements suivants lui transmettent leur
 demande, qui rejoint la file d'attente (les opérations s'enchaînent).
+
+--simulation (lot D2, dry-run) : aucune création, modification ou
+suppression de fichier, rien dans l'historique ni dans l'état persistant ;
+les actions qui auraient été faites sont affichées dans le bilan.
 """
 
 import os
@@ -227,9 +231,22 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         tete.append(mascotte)
         texte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
         self.l_titre = lbl("Aucune opération en cours", "cs-titre", ellipsize=Pango.EllipsizeMode.END)
+        self.l_titre.set_hexpand(True)
+        # Lot D2 : badge « Simulation » sur la carte d'opération — sobre,
+        # suit le thème (classe existante, aucune couleur en dur) ; le
+        # libellé est lu tel quel par les lecteurs d'écran.
+        self.badge_simulation = lbl("Simulation", "dim-label caption")
+        self.badge_simulation.set_valign(Gtk.Align.CENTER)
+        self.badge_simulation.set_tooltip_text(
+            "Dry-run : aucun fichier n'est créé, modifié ou supprimé ; "
+            "rien n'est enregistré dans l'historique.")
+        self.badge_simulation.set_visible(False)
+        ligne_titre = Gtk.Box(spacing=8)
+        ligne_titre.append(self.l_titre)
+        ligne_titre.append(self.badge_simulation)
         self.l_dest = lbl("", "dim-label", ellipsize=Pango.EllipsizeMode.MIDDLE)
         self.l_phase = lbl("")
-        texte.append(self.l_titre)
+        texte.append(ligne_titre)
         texte.append(self.l_dest)
         texte.append(self.l_phase)
         tete.append(texte)
@@ -284,7 +301,7 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         self.b_recopier = Gtk.Button(label="Recopier les échecs")
         self.b_recopier.connect("clicked", self.recopier_echecs)
         self.b_details = Gtk.Button(label="Détails")
-        self.b_details.connect("clicked", lambda *_: app.afficher_historique(self.tache and self.tache.id))
+        self.b_details.connect("clicked", self.details)
         for b in (self.b_dest, self.b_recopier, self.b_details):
             bb.append(b)
         self.bilan.append(bb)
@@ -342,7 +359,12 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
             d.choose(self, None, lambda dlg, res: dlg.choose_finish(res) == 1 and self.tache.annuler())
 
     def recopier_echecs(self, _b):
-        if self.tache and self.tache.fin and self.tache.fin.get("historique"):
+        # Lot D2 : en simulation, le champ « historique » de l'événement
+        # « fin » indique le chemin que le mode RÉEL écrirait — fichier
+        # INEXISTANT (note D1) : ne jamais le lire (le bouton est de toute
+        # façon masqué dans terminer()).
+        if (self.tache and not self.tache.simulation and self.tache.fin
+                and self.tache.fin.get("historique")):
             try:
                 hist = N.charger_historique(self.tache.fin["historique"])
             except (OSError, ValueError):
@@ -350,6 +372,16 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
             t = N.tache_recopier_echecs(hist)
             if t:
                 self.app.ajouter(t)
+
+    def details(self, _b):
+        # Revue à froid D2 : garde dans le handler LUI-MÊME, pas seulement
+        # la visibilité du bouton (défense en profondeur, comme
+        # recopier_echecs) — une simulation ne laisse aucune entrée dans
+        # l'historique (CA4). Comportement du mode réel strictement
+        # inchangé (y compris tache None → historique sans sélection).
+        if self.tache is not None and self.tache.simulation:
+            return
+        self.app.afficher_historique(self.tache and self.tache.id)
 
     # -- affichage
     def suivre(self, tache):
@@ -363,6 +395,7 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         self.dd_limite.set_selected(next((i for i, x in enumerate(LIMITES) if int(x[1]) == lim), 0))
         self.bilan.set_visible(False)
         self.l_titre.set_label(tache.titre)
+        self.badge_simulation.set_visible(tache.simulation)
         self.l_dest.set_label(("vers " + tache.dest) if tache.dest else "")
 
     def ligne(self, cle, texte, visible=True):
@@ -479,12 +512,26 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         if t.etat == "erreur":
             texte = f.get("message", "Erreur inconnue.")
             self.l_phase.set_label("Erreur")
+        elif t.simulation:
+            # Lot D2 : bilan distinct — ce que le mode réel AURAIT fait,
+            # rien n'a été écrit (N.resume_simulation ne lit jamais le
+            # champ « historique » de « fin », fichier inexistant en
+            # simulation, note D1).
+            texte = N.resume_simulation(t)
+            self.l_phase.set_label({
+                "fini": "Simulation terminée : rien n'a été écrit",
+                "annule": "Simulation annulée",
+                "erreurs": "Simulation terminée avec des erreurs"}.get(t.etat, ""))
         else:
             texte = resume_fin(t)
             self.l_phase.set_label({"fini": "Terminé : tout est vérifié", "annule": "Annulé",
                                     "erreurs": "Terminé avec des erreurs"}.get(t.etat, ""))
         self.l_bilan.set_label(texte)
-        self.b_recopier.set_visible(t.etat == "erreurs" and t.mode != "verifier")
+        # Lot D2 : pas de « Recopier les échecs » ni de « Détails » pour une
+        # simulation — elle ne laisse aucune entrée dans l'historique (CA4).
+        self.b_recopier.set_visible(t.etat == "erreurs" and t.mode != "verifier"
+                                    and not t.simulation)
+        self.b_details.set_visible(not t.simulation)
         self.b_dest.set_visible(bool(t.dest))
         self.bilan.set_visible(True)
 
@@ -497,7 +544,18 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         for t in attente:
             r = Gtk.Box(spacing=6)
             b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-            b.append(lbl(t.titre, ellipsize=Pango.EllipsizeMode.END))
+            lt = Gtk.Box(spacing=6)
+            titre = lbl(t.titre, ellipsize=Pango.EllipsizeMode.END)
+            titre.set_hexpand(True)
+            lt.append(titre)
+            if t.simulation:
+                # Lot D2 : badge « Simulation » dans la file d'attente.
+                badge = lbl("Simulation", "dim-label caption")
+                badge.set_valign(Gtk.Align.CENTER)
+                badge.set_tooltip_text("Dry-run : aucun fichier ne sera créé, modifié "
+                                       "ou supprimé ; rien ne sera enregistré dans l'historique.")
+                lt.append(badge)
+            b.append(lt)
             b.append(lbl(("vers " + t.dest) if t.dest else "", "dim-label caption", ellipsize=Pango.EllipsizeMode.MIDDLE))
             r.append(b)
             for icone, aide, f in (("go-up-symbolic", "Monter", lambda _b, t=t: self.app.file.deplacer(t, -1)),
@@ -592,6 +650,16 @@ class DialogueConflits(Gtk.Window):
                 b.append(ld)
                 cb.connect("toggled", lambda c, w=ld: w.set_sensitive(c.get_active()))
         self.retenir = Gtk.CheckButton(label="Toujours faire ce choix (modifiable dans les préférences)")
+        if tache.simulation:
+            # Lot D2 (arbitrage utilisateur, après revue à froid) : case
+            # GRISÉE en simulation — le choix ne serait de toute façon pas
+            # persisté (voir valider) ; l'infobulle explique pourquoi il ne
+            # sera pas mémorisé. Hors simulation : strictement inchangé.
+            self.retenir.set_sensitive(False)
+            self.retenir.set_tooltip_text(
+                "Non enregistré pendant une simulation : ce choix vaudra pour "
+                "cette opération simulée seulement, pas pour les prochaines "
+                "copies réelles.")
         b.append(self.retenir)
         bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         an = Gtk.Button(label="Annuler l'opération")
@@ -609,7 +677,16 @@ class DialogueConflits(Gtk.Window):
     def valider(self, _b):
         cle = next((k for k, c in self.choix.items() if c.get_active()), "intelligent")
         diff = DIFFERENTS[self.dd_diff.get_selected()][0]
-        if self.retenir.get_active():
+        # Lot D2 (arbitrage utilisateur, après revue à froid) : en SIMULATION,
+        # le choix n'est PAS persisté dans config.json, même si la case est
+        # cochée (elle est de toute façon grisée, cf. __init__ — double
+        # couche). Justification : persister une politique de conflit choisie
+        # pendant un dry-run changerait le comportement des futures
+        # opérations RÉELLES (ex. « tout remplacer » cochée « toujours » en
+        # simulation → les prochaines vraies copies écraseraient sans
+        # redemander). Le choix reste actif pour la réponse envoyée au
+        # moteur (session en cours). Hors simulation : inchangé.
+        if self.retenir.get_active() and not self.tache.simulation:
             cfg = N.charger_config()
             cfg["conflit"] = cle
             cfg["conflit_different"] = diff
@@ -853,6 +930,15 @@ class FenetreColler(Gtk.ApplicationWindow):
         bm.append(self.r_copier)
         bm.append(self.r_deplacer)
         b.append(bm)
+        # Lot D2 : lancer en simulation (dry-run) depuis la fenêtre de
+        # collage — composant existant (CheckButton), pas de refonte UI.
+        self.c_simulation = Gtk.CheckButton(
+            label="Simulation : voir ce qui serait fait, sans rien écrire")
+        self.c_simulation.set_tooltip_text(
+            "Aucune création, modification ou suppression de fichier ; les actions qui "
+            "auraient été faites sont affichées dans le bilan. Rien n'est enregistré "
+            "dans l'historique.")
+        b.append(self.c_simulation)
         b.append(lbl("Vers :", "dim-label"))
         self.boite_dest = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3)
         for fav in N.charger_config()["favoris"]:
@@ -916,7 +1002,10 @@ class FenetreColler(Gtk.ApplicationWindow):
         if not self.chemins:
             return
         mode = "deplacer" if self.r_deplacer.get_active() else "copier"
-        self.app.ajouter(N.Tache(mode, self.chemins, dest))
+        # Lot D2 : case « Simulation » → dry-run (option portée par la tâche,
+        # comme « miroir » ; absente du dict en mode réel, inchangé).
+        options = {"simulation": True} if self.c_simulation.get_active() else None
+        self.app.ajouter(N.Tache(mode, self.chemins, dest, options))
         self.destroy()
 
 
@@ -1451,6 +1540,9 @@ class Application(Gtk.Application):
                 dest = next(it, None)
             elif a == "--miroir":
                 options["miroir"] = True
+            elif a == "--simulation":
+                # Lot D2 : dry-run (flag moteur --simulation, lot D1).
+                options["simulation"] = True
             elif a == "--":
                 chemins += list(it)
             else:
@@ -1461,6 +1553,17 @@ class Application(Gtk.Application):
             return 2
         if mode == "deplacer" and options.get("miroir"):
             ligne.printerr("Le mode miroir est incompatible avec un déplacement.\n")
+            return 2
+        if mode == "verifier" and options.get("simulation"):
+            # Lot D2 : défense en profondeur — le moteur refuse aussi
+            # (code 64, message explicite) ; on refuse tôt côté app avec un
+            # message clair plutôt que de faire échouer une tâche de la file.
+            # Revue à froid D2 : printerr_literal, PAS printerr — PyGObject
+            # n'expose pas la variante printf (varargs non introspectables) :
+            # traceback + exit 0 mesurés au lieu du refus code 2. (Les sites
+            # préexistants du même pattern font l'objet d'un lot fix: séparé.)
+            ligne.printerr_literal("La simulation est sans objet avec verifier : "
+                                   "la vérification n'écrit rien.\n")
             return 2
         if mode == "verifier":
             self.ajouter(N.Tache("verifier", chemins))
@@ -1494,7 +1597,10 @@ class Application(Gtk.Application):
                 self.historique.charger()
             cfg = N.charger_config()
             if (t.etat == "fini" and cfg.get("fermer_si_succes") and p and not self.file.actives()
-                    and t.mode != "verifier"):
+                    and t.mode != "verifier" and not t.simulation):
+                # Lot D2 : ne pas masquer automatiquement la fenêtre après
+                # une simulation — son bilan (« ce qui aurait été fait »)
+                # doit rester visible.
                 GLib.timeout_add_seconds(4, lambda: (not self.file.actives() and p.set_visible(False), False)[1])
         return False
 
@@ -1511,6 +1617,16 @@ class Application(Gtk.Application):
 
     def _notifier(self, t):
         if not N.charger_config().get("notifications"):
+            return
+        if t.simulation:
+            # Lot D2 (CA4) : libellé distinct et AUCUN bouton « Historique »
+            # — une simulation n'y laisse aucune entrée.
+            n = Gio.Notification.new(f"Simulation : {t.titre}")
+            n.set_body((t.fin or {}).get("message", "") if t.etat == "erreur"
+                       else "Aucun fichier n'a été créé, modifié ou supprimé. "
+                            "Le détail est dans la fenêtre Mimicopy.")
+            n.set_default_action("app.file")
+            self.send_notification(f"op-{t.num}", n)
             return
         titres = {"fini": "Terminé : tout est vérifié", "erreurs": "Terminé avec des erreurs",
                   "annule": "Opération annulée", "erreur": "Échec de l'opération"}

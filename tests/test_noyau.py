@@ -1225,5 +1225,320 @@ class TestBackupsOrphelins(unittest.TestCase):
         self.assertEqual(libelles["bouton_annuler"], "Annuler")
 
 
+class TestSimulationD2(unittest.TestCase):
+    """Lot D2 (dry-run, docs/plan-dry-run.md) — côté application Python.
+
+    CA4 : une tâche simulation n'est enregistrée NI dans l'historique (le
+    moteur ne l'écrit pas en simulation — lot D1 — et l'application ne lit
+    jamais le champ « historique » de l'événement « fin », qui pointe vers
+    un fichier inexistant) NI dans l'état persistant (ecrire_etat, lu par
+    l'icône de la barre du haut). CA5 : les questions interactives empruntent
+    le même chemin qu'en réel (mécanisme question/repondre inchangé,
+    dialogues de cs_app.py réutilisés tels quels).
+
+    Tous les tests sont headless : cs_noyau n'importe pas GTK. ETAT est
+    redirigé vers un répertoire temporaire (rien sur le vrai système).
+    """
+
+    def setUp(self):
+        from unittest import mock
+
+        import cs_noyau
+
+        self.N = cs_noyau
+        self._mock = mock
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(cs_noyau, "ETAT", os.path.join(self._tmp.name, "etat.json"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tache(self, mode="copier", options=None, **kw):
+        return self.N.Tache(mode, ["/src/a"], "/dst", options or {}, **kw)
+
+    def lire_etat(self):
+        with open(self.N.ETAT, encoding="utf-8") as f:
+            return json.load(f)
+
+    # -- construction des flags moteur (Tache.arguments) --------------------
+
+    def test_arguments_simulation_ajoute_le_flag(self):
+        for mode in ("copier", "deplacer"):
+            args = self.tache(mode, {"simulation": True}).arguments(self.N.DEFAUTS)
+            self.assertIn("--simulation", args, mode)
+            self.assertEqual(args[1], mode)
+            # avant le séparateur « -- » qui précède les sources
+            self.assertLess(args.index("--simulation"), args.index("--"))
+
+    def test_arguments_simulation_conserve_les_autres_flags(self):
+        args = self.tache("copier", {"simulation": True, "miroir": True}).arguments(self.N.DEFAUTS)
+        self.assertIn("--simulation", args)
+        self.assertIn("--miroir", args)
+        self.assertIn("--vers", args)
+
+    def test_arguments_mode_reel_sans_flag_simulation(self):
+        """Non-régression : le mode réel ne change pas (aucun flag ajouté)."""
+        args = self.tache("copier").arguments(self.N.DEFAUTS)
+        self.assertNotIn("--simulation", args)
+        for flag in ("--vers", "--conflit", "--algo", "--historique", "--id"):
+            self.assertIn(flag, args)
+
+    def test_arguments_verifier_simulation_transmis_au_moteur(self):
+        """Défense en profondeur (leçon --limite) : aucune combinaison sans
+        objet n'est avalée silencieusement côté application — le flag part
+        au moteur, qui refuse « verifier --simulation » (code 64, message
+        explicite, lot D1)."""
+        t = self.N.Tache("verifier", [], attendu="/tmp/attendu.txt",
+                         options={"simulation": True})
+        self.assertIn("--simulation", t.arguments(self.N.DEFAUTS))
+
+    def test_propriete_simulation(self):
+        self.assertFalse(self.tache("copier").simulation)
+        self.assertTrue(self.tache("copier", {"simulation": True}).simulation)
+        self.assertFalse(self.tache("copier", {"simulation": False}).simulation)
+        # source unique de vérité : l'option reste dans options (comme « miroir »)
+        t = self.tache("copier", {"simulation": True})
+        self.assertIs(t.options["simulation"], True)
+
+    # -- événements « action » emitted en simulation (moteur D1) -------------
+
+    def test_evenement_action_tolere_compte_et_notifie(self):
+        """Avant D2, l'événement « action » tombait en fall-through SANS
+        plantage et était déjà notifié aux écouteurs (appel _notifier en fin
+        de _evenement) : on verrouille ce comportement + le comptage."""
+        t = self.tache("copier", {"simulation": True})
+        recus = []
+        t.ecouteurs.append(lambda _t, ev: recus.append(ev))
+        ev = {"t": "action", "action": "copier", "source": "/src/a",
+              "destination": "/dst/a", "empreinte": "abc"}
+        t._evenement(ev)
+        self.assertEqual(t.actions_compteurs, {"copier": 1})
+        self.assertIn(ev, recus, "l'événement action doit rester routé vers les écouteurs")
+        self.assertIsNone(t.fin)
+        self.assertIsNone(t.question)
+        self.assertEqual(t.etat, "attente")
+
+    def test_evenement_action_renommer_distingue_conflit_et_deplacement_direct(self):
+        """Note D1 (a) : « renommer » couvre aussi le déplacement direct sur
+        le même disque ; le renommage de conflit porte une empreinte, le
+        déplacement direct non — c'est ce qui les distingue pour le rendu."""
+        t = self.tache("copier", {"simulation": True})
+        t._evenement({"t": "action", "action": "renommer", "source": "/s",
+                      "destination": "/d", "empreinte": "h"})
+        t._evenement({"t": "action", "action": "renommer", "source": "/s2",
+                      "destination": "/d2", "empreinte": None})
+        self.assertEqual(t.actions_compteurs, {"renommer-conflit": 1, "renommer-direct": 1})
+
+    def test_evenement_action_type_inconnu_ne_plante_pas(self):
+        """Un moteur plus récent pourrait émettre de nouveaux types : ils
+        sont comptés sous leur propre clé, sans plantage."""
+        t = self.tache("copier", {"simulation": True})
+        t._evenement({"t": "action", "action": "futur-type", "source": None,
+                      "destination": None, "empreinte": None})
+        t._evenement({"t": "action"})  # sans champ « action »
+        self.assertEqual(t.actions_compteurs, {"futur-type": 1, "inconnu": 1})
+
+    def test_cle_action_simulation(self):
+        self.assertEqual(self.N.cle_action_simulation({"action": "copier"}), "copier")
+        self.assertEqual(self.N.cle_action_simulation({"action": "supprimer-source"}),
+                         "supprimer-source")
+        self.assertEqual(self.N.cle_action_simulation({"action": "renommer", "empreinte": "x"}),
+                         "renommer-conflit")
+        self.assertEqual(self.N.cle_action_simulation({"action": "renommer"}), "renommer-direct")
+        self.assertEqual(self.N.cle_action_simulation({"action": 42}), "inconnu")
+        self.assertEqual(self.N.cle_action_simulation({}), "inconnu")
+
+    # -- résumé du bilan (fonctions pures) -----------------------------------
+
+    def test_resume_actions_simulation_ordre_et_libelles(self):
+        compteurs = {"supprimer-miroir": 2, "copier": 12, "renommer-direct": 1, "futur": 3}
+        lignes = self.N.resume_actions_simulation(compteurs)
+        # ordre de LIBELLES_ACTIONS_SIMULATION, pas l'ordre du dict
+        self.assertEqual(lignes[0], "12 fichier(s) qui auraient été copiés")
+        self.assertEqual(lignes[1],
+                         "1 élément(s) qui auraient été déplacés instantanément (même disque)")
+        self.assertEqual(lignes[2],
+                         "2 élément(s) qui auraient été supprimés de la destination (miroir)")
+        self.assertIn("futur", lignes[3])
+        self.assertEqual(self.N.resume_actions_simulation({}), [])
+        self.assertEqual(self.N.resume_actions_simulation({"copier": 0}), [])
+
+    def test_resume_simulation_ne_lit_jamais_le_champ_historique(self):
+        """Note D1 : en simulation, le champ « historique » de l'événement
+        « fin » indique le chemin que le mode RÉEL écrirait — fichier
+        INEXISTANT. Le bilan ne doit ni le lire ni l'afficher."""
+        t = self.tache("copier", {"simulation": True})
+        t.etat = "fini"
+        t.fin = {"t": "fin", "resultat": "ok", "verifies": 3,
+                 "historique": os.path.join(self._tmp.name, "inexistant.json"),
+                 "remarques": ["une remarque"]}
+        t.actions_compteurs = {"copier": 3}
+        texte = self.N.resume_simulation(t)
+        self.assertNotIn("inexistant", texte)
+        self.assertIn("aucun fichier n'a été créé", texte)
+        self.assertIn("3 fichier(s) qui auraient été copiés", texte)
+        self.assertIn("une remarque", texte)
+        self.assertFalse(os.path.exists(t.fin["historique"]))
+
+    def test_resume_simulation_sans_action(self):
+        t = self.tache("copier", {"simulation": True})
+        t.etat = "fini"
+        t.fin = {"t": "fin", "resultat": "ok"}
+        self.assertIn("Aucune opération", self.N.resume_simulation(t))
+
+    def test_resume_simulation_annulee(self):
+        t = self.tache("deplacer", {"simulation": True})
+        t.etat = "annule"
+        t.fin = {"t": "fin", "resultat": "annule"}
+        self.assertIn("annulée", self.N.resume_simulation(t))
+
+    # -- CA5 : questions posées comme en réel --------------------------------
+
+    def test_question_toujours_possee_en_simulation(self):
+        """CA5 côté app : le mécanisme question/repondre est identique en
+        simulation — les dialogues existants sont réutilisés tels quels."""
+        import io
+
+        class ProcFactice:
+            def __init__(self):
+                self.stdin = io.StringIO()
+
+            def poll(self):
+                return None
+
+        t = self.tache("copier", {"simulation": True})
+        t.proc = ProcFactice()
+        q = {"t": "question", "q": "conflits", "n": 1, "exemples": []}
+        t._evenement(q)
+        self.assertIs(t.question, q)
+        t.repondre("conflit", "ecraser")
+        self.assertIsNone(t.question)
+        self.assertEqual(t.proc.stdin.getvalue(), "conflit ecraser\n")
+
+    # -- CA4 : état persistant (ecrire_etat) ---------------------------------
+
+    def test_ecrire_etat_exclut_les_taches_simulation(self):
+        """CA4 : ni la tâche en cours ni le compte « en attente » ne
+        mentionnent une simulation dans etat.json."""
+        file = self.N.File()
+        sim = self.tache("copier", {"simulation": True}, titre="Simu")
+        sim.etat = "en_cours"
+        sim.dernier = {"t": "progres", "fait": 1, "total": 2, "phase": "copie"}
+        reel_en_attente = self.tache("copier", titre="Réelle")
+        sim_en_attente = self.tache("deplacer", {"simulation": True}, titre="Simu2")
+        file.taches.extend([sim, reel_en_attente, sim_en_attente])
+        self.N.ecrire_etat(file)
+        etat = self.lire_etat()
+        self.assertIsNone(etat["en_cours"])
+        self.assertEqual(etat["attente"], 1)
+        self.assertNotIn("Simu", json.dumps(etat))
+
+    def test_ecrire_etat_mode_reel_inchange(self):
+        """Non-régression : une tâche réelle est enregistrée comme avant."""
+        file = self.N.File()
+        t = self.tache("copier", titre="Copie réelle")
+        t.etat = "en_cours"
+        t.dernier = {"t": "progres", "fait": 1, "total": 4, "phase": "copie"}
+        file.taches.append(t)
+        self.N.ecrire_etat(file)
+        etat = self.lire_etat()
+        self.assertEqual(etat["en_cours"]["titre"], "Copie réelle")
+        self.assertEqual(etat["en_cours"]["pct"], 25)
+        self.assertEqual(etat["attente"], 0)
+
+    def test_file_complete_ne_laisse_aucune_trace_de_simulation_dans_etat(self):
+        """Bout en bout : une tâche simulation exécutée par la file (listener
+        « suivi » sur progres/fin, _changement du finally de _travailler) ne
+        laisse aucune trace dans etat.json, à aucun instant."""
+        import time
+
+        def executer(cfg):
+            t._evenement({"t": "progres", "fait": 1, "total": 2, "phase": "copie"})
+            t._evenement({"t": "action", "action": "copier", "source": "/src/a",
+                          "destination": "/dst/a", "empreinte": None})
+            t._evenement({"t": "fin", "resultat": "ok", "historique": "/inexistant.json"})
+
+        t = self.tache("copier", {"simulation": True}, titre="Simu bout en bout")
+        t.executer = executer
+        file = self.N.File()
+        file.ajouter(t)
+        limite = time.monotonic() + 5
+        while time.monotonic() < limite and (file._fil is not None or t.etat != "fini"):
+            time.sleep(0.01)
+        self.assertEqual(t.etat, "fini")
+        self.assertEqual(t.actions_compteurs, {"copier": 1})
+        etat = self.lire_etat()
+        self.assertIsNone(etat["en_cours"])
+        self.assertEqual(etat["attente"], 0)
+        self.assertNotIn("Simu", json.dumps(etat))
+
+
+class TestDialogueConflitsSimulation(unittest.TestCase):
+    """Lot D2 (arbitrage utilisateur, après revue à froid) — en simulation,
+    la case « Toujours faire ce choix » du dialogue de conflits ne persiste
+    PAS la politique de conflit dans config.json, même cochée.
+
+    Justification (journal de l'arbitrage, docs/plan-dry-run.md) : persister
+    une politique choisie pendant un dry-run changerait le comportement des
+    futures opérations RÉELLES (ex. « tout remplacer » cochée « toujours »
+    en simulation → les prochaines vraies copies écraseraient sans
+    redemander). Le choix reste actif pour la réponse envoyée au moteur
+    (session en cours) ; hors simulation, comportement strictement inchangé.
+
+    Les scénarios tournent en SOUS-PROCESSUS (tests/harness_dialogue_conflits.py,
+    interpréteur neuf) : la découverte unittest importe tous les modules de
+    test dans le MÊME processus et tests/test_nautilus.py y installe un faux
+    module « gi » dans sys.modules — un import direct de cs_app y échouerait
+    (« module 'gi' has no attribute 'require_version' ») et les tests seraient
+    silencieusement sautés. Dans l'interpréteur neuf, le vrai GTK 4 est
+    importé SANS display (aucun widget instancié : valider est appelée comme
+    méthode non liée sur une doublure). Si GTK 4 est absent de la machine,
+    les tests sont sautés avec la raison (code de sortie 3 du harnais).
+    """
+
+    HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "harness_dialogue_conflits.py")
+
+    def _scenario(self, simulation, retenir):
+        import subprocess
+
+        r = subprocess.run([sys.executable, self.HARNESS,
+                            "1" if simulation else "0", "1" if retenir else "0"],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode == 3:
+            self.skipTest("cs_app non importable (GTK 4 requis, pas de display) : "
+                          + (r.stdout.strip() or r.stderr.strip()))
+        self.assertEqual(r.returncode, 0, "harnais en échec : " + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_simulation_case_cochee_ne_persiste_pas(self):
+        """Arbitrage utilisateur : simulation + case cochée → config.json NON
+        écrit (espion sur N.enregistrer_config), mais la réponse part quand
+        même au moteur (le choix vaut pour la session en cours)."""
+        r = self._scenario(simulation=True, retenir=True)
+        self.assertFalse(r["enregistrer_config_appele"])
+        self.assertTrue(r["repondu"], "valider doit aller au bout")
+        self.assertEqual(r["ligne_stdin"], "conflit ecraser\n",
+                         "le choix reste actif pour la réponse envoyée au moteur")
+
+    def test_simulation_case_decochee_ne_persiste_pas(self):
+        r = self._scenario(simulation=True, retenir=False)
+        self.assertFalse(r["enregistrer_config_appele"])
+
+    def test_mode_reel_case_cochee_persiste(self):
+        """Non-régression : hors simulation, case cochée → config écrite avec
+        la politique choisie."""
+        r = self._scenario(simulation=False, retenir=True)
+        self.assertTrue(r["enregistrer_config_appele"])
+        self.assertEqual(r["cfg_conflit"], "ecraser")
+        self.assertEqual(r["cfg_conflit_different"], "renommer")
+        self.assertEqual(r["ligne_stdin"], "conflit ecraser\n")
+
+    def test_mode_reel_case_decochee_ne_persiste_pas(self):
+        """Non-régression : hors simulation, case décochée → rien écrit."""
+        r = self._scenario(simulation=False, retenir=False)
+        self.assertFalse(r["enregistrer_config_appele"])
+
+
 if __name__ == "__main__":
     unittest.main()

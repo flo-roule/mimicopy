@@ -76,6 +76,11 @@ Limites restantes :
   fichier déjà traité ; ce fail-open et le code de retour des remarques restent au lot 2.
 - `--liste --conflit demander` est encore converti en `ignorer`, la question ne portant
   que sur les éléments top-level ; ce comportement sera tranché au lot 2.
+- Bug préexistant tracé en revue du lot D2 (lot `fix:` séparé planifié) : trois sites
+  `ligne.printerr(...)` dans `app/cs_app.py` (commande inconnue, `copier` sans fichiers,
+  etc.) — `printerr` n'existe pas en PyGObject, d'où traceback et code de retour 0 au
+  lieu du code d'erreur prévu. Le site ajouté par D2 a été corrigé en `printerr_literal`
+  ; les trois sites préexistants restent à corriger.
 
 ## Lot 2 — Fiabiliser les résultats et la file Python
 

@@ -144,6 +144,39 @@ branche dédiée (celle-ci) avec PR à la fin.
   chemin que le mode réel écrirait — **fichier inexistant**, ne pas le
   lire (note pour le lot D2).
 
+### Notes d'implémentation (lot D2 — facts mesurés par la revue à froid)
+
+- **(a) etat.json pendant une simulation** : le fichier est RÉÉCRIT
+  (horodatage « maj » mis à jour) mais sans AUCUNE trace du contenu de
+  la tâche (ni titre, ni progression, ni compte en attente). C'est
+  acceptable — et préférable à ne rien écrire du tout : sinon l'icône
+  afficherait un état PÉRIMÉ (dernière vraie opération) pendant toute
+  la simulation.
+- **(b) Icône de la barre des tâches** : elle affiche « Aucune copie en
+  cours » pendant une simulation. Limite ASSUMÉE, conséquence directe
+  de CA4 — ne pas « corriger » en réintroduisant la tâche dans
+  etat.json, ce qui violerait CA4.
+- **(c) Pas d'E2E automatisé avec le vrai moteur dans le lot D2** : la
+  revue à froid en a exécuté un (qui passe) mais il n'est pas commité.
+  Les tests du lot sont unitaires headless (cs_noyau, sans GTK) ; à
+  compléter en D3 si souhaité (ex. scénario pilotant `File` avec le
+  binaire réel dans un bac à sable HOME/XDG).
+- **(d) Arbitrage utilisateur (après revue à froid D2) — config.json en
+  simulation : CONDITIONNÉ** : la case « Toujours faire ce choix » du
+  dialogue de conflits (`DialogueConflits`) est **grisée** en simulation
+  (infobulle « Non enregistré pendant une simulation ») et
+  `valider()` n'appelle **pas** `enregistrer_config`, même si la case
+  était cochée (double couche : grisée + garde dans le handler). Le
+  choix reste actif pour la réponse envoyée au moteur (session en
+  cours). Justification : persister une politique de conflit choisie
+  pendant un dry-run changerait le comportement des futures opérations
+  RÉELLES (ex. « tout remplacer » cochée « toujours » en simulation →
+  les prochaines vraies copies écraseraient sans redemander). Hors
+  simulation, comportement strictement inchangé (tests de
+  non-régression). **La promesse « sans rien écrire » du dry-run couvre
+  désormais AUSSI la configuration (config.json)** — plus seulement les
+  fichiers, l'historique et l'état persistant.
+
 ## Questions ouvertes pour l'utilisateur
 
 - Validation des choix 1 à 8 ci-dessus (notamment : nom du flag,
