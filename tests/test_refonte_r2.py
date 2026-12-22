@@ -1,9 +1,31 @@
 """Tests du lot R2 (refonte UI libadwaita) : DialogueBackups migré en
 Adw.AlertDialog (maquette écran 3) et FenetreColler au chrome Adw.
 
-Ce qui est testé SANS display (les widgets GTK4 s'instancient sans
-serveur graphique, le display étant ouvert paresseusement — vérifié) :
-  - la hiérarchie de classes (DialogueBackups → Adw.AlertDialog) ;
+Dette corrigée en contre-revue R3 : ce module n'instancie PLUS aucun
+widget au niveau module (l'ancienne sonde « Adw.AlertDialog() »
+segfaultait à l'import sans display — sous GTK 4.22, créer un widget
+sans display ouvert provoque un SIGSEGV qu'aucun try/except
+n'intercepte, vérifié par sonde au lot R3) et préserve le
+XDG_RUNTIME_DIR ambiant lorsque BROADWAY_DISPLAY est posé (le socket
+broadway y réside, pattern des tests R3). Conséquence :
+« python3 -m unittest discover -s tests » termine SANS segfault en
+headless, les tests de widgets étant skippés avec raison documentée.
+
+Ce qui est testé SANS display :
+  - la hiérarchie de classes (DialogueBackups → Adw.AlertDialog,
+    FenetreColler → Gtk.ApplicationWindow) — l'import de cs_app ne crée
+    aucun widget ;
+  - des pins de source sur les choix de conception vérifiés par sonde
+    broadway (pas de réponse native AlertDialog, WrapBox, hauteur
+    minimale 240 px, défaut Ignorer) et sur le chrome Adw de
+    FenetreColler ;
+  - des pins de NON-RÉGRESSION sur l'import lui-même (aucun constructeur
+    de widget Adw./Gtk. au niveau module dans les modules de tests
+    refonte r1/r2/r3 — parcours AST ; préservation de XDG_RUNTIME_DIR
+    sous broadway dans r1/r2/r3).
+
+Ce qui est testé AVEC display (skip documenté sinon) — DISPLAY_OK
+(display ouvert à l'import de gi, ex. session X11 ou backend broadway) :
   - le CONTRACT de routage des réponses vers le moteur, par EXÉCUTION du
     vrai code de cs_app avec une fausse tâche enregistreuse : clics réels
     sur les boutons (emit « clicked »), signal « closed » réel (Échap /
@@ -13,12 +35,9 @@ serveur graphique, le display étant ouvert paresseusement — vérifié) :
     PAR-DESSUS le dialogue (present(parent=self)) — la classe
     DialogueConfirmationSuppression est remplacée par un espion le temps
     du test (present() exigerait un display) ;
-  - des pins de source sur les choix de conception vérifiés par sonde
-    broadway (pas de réponse native AlertDialog, WrapBox, hauteur
-    minimale 240 px, défaut Ignorer) et sur le chrome Adw de FenetreColler ;
-  - une mesure headless de la largeur minimale du contenu (proxy du
-    reflow 360 px ; la mesure faisant autorité, dialogue réalisé, est
-    faite sur backend broadway — voir rapport du lot).
+  - une mesure de la largeur minimale du contenu (proxy du reflow 360 px ;
+    la mesure faisant autorité, dialogue réalisé, est faite sur backend
+    broadway — voir rapport du lot).
 
 Le flux GTK complet sur display réel (focus initial effectif, Échap
 clavier, empilement visuel) est vérifié par sonde broadway headless
@@ -26,6 +45,7 @@ clavier, empilement visuel) est vérifié par sonde broadway headless
 suspendue par l'agent principal.
 """
 
+import ast
 import atexit
 import os
 import sys
@@ -34,16 +54,23 @@ import types
 import unittest
 
 # Même bac à sable que tests/test_refonte_r1.py : cs_noyau calcule ses
-# chemins à l'import à partir de HOME/XDG_*.
+# chemins à l'import à partir de HOME/XDG_*. XDG_RUNTIME_DIR n'est écrasé
+# que si aucun backend broadway n'est demandé : le socket broadway y
+# réside et doit rester joignable lors de l'import de gi (le display
+# s'ouvre à l'import — sonde lot R3). Dette de la contre-revue R3 :
+# l'écrasement inconditionnel cassait tout discover sous broadway.
 _BAC = tempfile.TemporaryDirectory(prefix="mimicopy-test-refonte-r2-")
 atexit.register(_BAC.cleanup)
 for _variable, _dossier in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
-                            ("XDG_DATA_HOME", "data"), ("XDG_RUNTIME_DIR", "runtime")):
+                            ("XDG_DATA_HOME", "data")):
     _chemin = os.path.join(_BAC.name, _dossier)
     os.makedirs(_chemin, exist_ok=True)
-    if _variable == "XDG_RUNTIME_DIR":
-        os.chmod(_chemin, 0o700)
     os.environ[_variable] = _chemin
+if not os.environ.get("BROADWAY_DISPLAY"):
+    _chemin = os.path.join(_BAC.name, "runtime")
+    os.makedirs(_chemin, exist_ok=True)
+    os.chmod(_chemin, 0o700)
+    os.environ["XDG_RUNTIME_DIR"] = _chemin
 
 
 def _gi_reel():
@@ -61,11 +88,10 @@ gi = _gi_reel()
 try:
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gtk  # noqa: E402
+    from gi.repository import Adw, Gdk, Gtk  # noqa: E402
     ADW = True
 except (ImportError, ValueError):
-    Adw = None
-    Gtk = None
+    Adw = Gdk = Gtk = None
     ADW = False
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
@@ -73,14 +99,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 if ADW:
     import cs_app  # noqa: E402
     import cs_noyau as N  # noqa: E402
-
-    try:
-        Adw.AlertDialog()  # les widgets s'instancient sans display (GTK4)
-        WIDGETS = True
-    except Exception:
-        WIDGETS = False
+    # Dette de la contre-revue R3 : instancier un widget AU NIVEAU MODULE
+    # (l'ancienne sonde « Adw.AlertDialog() ») provoquait un SEGFAULT à
+    # l'import sans display. Désormais aucun widget n'est instancié à
+    # l'import : les tests de widgets sont conditionnés à l'ouverture
+    # effective du display à l'import de gi. Gdk.Display.get_default()
+    # est une lecture sans effet de bord (aucune nouvelle tentative
+    # d'initialisation, qui elle segfaulterait).
+    DISPLAY_OK = Gdk.Display.get_default() is not None
 else:
-    WIDGETS = False
+    DISPLAY_OK = False
 
 
 class FausseTache:
@@ -148,7 +176,7 @@ class TestHierarchieR2(unittest.TestCase):
         self.assertIn("DialogueBackups(self, t, t.question).present(self)", _source())
 
 
-@unittest.skipUnless(ADW and WIDGETS, "libadwaita absent ou widgets non instanciables sans display")
+@unittest.skipUnless(ADW and DISPLAY_OK, "display requis : sous GTK 4.22, instancier un widget sans display ouvert segfaulte (skip documenté en headless)")
 class TestRoutageBackups(unittest.TestCase):
     """Contrat moteur de DialogueBackups, par exécution du vrai code."""
 
@@ -282,7 +310,7 @@ class TestRoutageBackups(unittest.TestCase):
                              f"largeur minimale du contenu : {mini} px")
 
 
-@unittest.skipUnless(ADW and WIDGETS, "libadwaita absent ou widgets non instanciables sans display")
+@unittest.skipUnless(ADW and DISPLAY_OK, "display requis : sous GTK 4.22, instancier un widget sans display ouvert segfaulte (skip documenté en headless)")
 class TestConfirmationSurBackups(unittest.TestCase):
     """Chaîne complète confirmation → dialogue parent, avec les VRAIES
     classes des deux côtés (seul present() est hors test, il exigerait un
@@ -384,6 +412,72 @@ class TestChoixConceptionR2(unittest.TestCase):
         self.assertIn("N.chemins_depuis_presse_papiers(texte)", bloc)
         self.assertIn("self.app.ajouter(N.Tache(mode, self.chemins, dest))", bloc)
         self.assertIn("choisir_dossier(self, \"Coller vers…\", self.lancer)", bloc)
+
+
+@unittest.skipUnless(ADW, "libadwaita absent : dépendance indispensable depuis le lot R1")
+class TestNonRegressionImportHeadless(unittest.TestCase):
+    """Pins de non-régression de la dette « discover headless » (contre-
+    revue R3) : aucun module de tests refonte ne doit instancier de
+    widget au niveau module (SIGSEGV à l'import sans display, reproduit
+    par la revue y compris avec le cs_app.py de HEAD), et r1/r2/r3 doivent
+    préserver XDG_RUNTIME_DIR lorsque BROADWAY_DISPLAY est posé."""
+
+    MODULES = ("test_refonte_r1.py", "test_refonte_r2.py", "test_refonte_r3.py")
+
+    def _source_module(self, nom):
+        with open(os.path.join(os.path.dirname(__file__), nom),
+                  encoding="utf-8") as f:
+            return f.read()
+
+    def test_aucun_constructeur_de_widget_au_niveau_module(self):
+        """Parcours AST : aucun appel Adw.* / Gtk.* / cs_app.* dans les
+        instructions exécutées à l'import (niveau module, y compris corps
+        de classes ; on ne descend pas dans les fonctions/lambdas où les
+        widgets sont légitimes — setUp, méthodes de test). C'est ce
+        pattern (l'ancienne sonde « Adw.AlertDialog() » de r2) qui
+        segfaultait. Gdk.Display.get_default() est une lecture sans effet
+        de bord : volontairement NON surveillé."""
+        def appels_import(noeud):
+            """Appels du sous-arbre exécutés à l'import : on descend
+            partout SAUF dans les corps de fonctions/lambdas."""
+            if isinstance(noeud, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.Lambda)):
+                return []
+            trouves = [noeud] if isinstance(noeud, ast.Call) else []
+            for enfant in ast.iter_child_nodes(noeud):
+                trouves.extend(appels_import(enfant))
+            return trouves
+
+        def nom_pointille(fonc):
+            parts = []
+            while isinstance(fonc, ast.Attribute):
+                parts.append(fonc.attr)
+                fonc = fonc.value
+            if isinstance(fonc, ast.Name):
+                parts.append(fonc.id)
+            return ".".join(reversed(parts))
+
+        for nom in self.MODULES:
+            arbre = ast.parse(self._source_module(nom))
+            for appel in appels_import(arbre):
+                nom_appel = nom_pointille(appel.func)
+                self.assertFalse(
+                    nom_appel.startswith(("Adw.", "Gtk.", "cs_app.")),
+                    f"{nom} : constructeur {nom_appel}() exécuté à l'import "
+                    f"(ligne {appel.lineno}) — SIGSEGV garanti sans display")
+
+    def test_xdg_runtime_dir_preserve_sous_broadway(self):
+        """r1/r2/r3 ne doivent plus écraser XDG_RUNTIME_DIR
+        inconditionnellement : l'affectation doit être placée APRÈS le
+        garde-fou BROADWAY_DISPLAY (pattern des tests R3) pour que le
+        socket broadway reste joignable à l'import de gi."""
+        for nom in self.MODULES:
+            source = self._source_module(nom)
+            garde = source.index('os.environ.get("BROADWAY_DISPLAY")')
+            affectation = source.index('os.environ["XDG_RUNTIME_DIR"]')
+            self.assertLess(garde, affectation,
+                            f"{nom} : XDG_RUNTIME_DIR écrasé avant le "
+                            f"garde-fou BROADWAY_DISPLAY")
 
 
 if __name__ == "__main__":

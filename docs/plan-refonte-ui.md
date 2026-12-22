@@ -151,6 +151,32 @@ utilisateur touchée, captures avant/après).
   aucun double envoi), focus initial natif prouvé, largeur minimale
   mesurée 300 px ≤ 360.
 
+- **Contre-revue R3 — dette pipeline « discover headless » corrigée
+  (infra, change set distinct)** : tests/test_refonte_r2.py n'instancie
+  plus aucun widget au niveau module (l'ancienne sonde
+  « Adw.AlertDialog() » segfaultait à l'import sans display — sous
+  GTK 4.22, créer un widget sans display ouvert provoque un SIGSEGV
+  qu'aucun try/except n'intercepte ; reproduit par la revue y compris
+  avec le cs_app.py de HEAD) : les tests de widgets sont conditionnés à
+  DISPLAY_OK (display ouvert à l'import de gi — `from gi.repository
+import Adw` ouvre le display à l'import quand il est disponible, sonde
+  broadway ; Gdk.Display.get_default() est une lecture sans effet de
+  bord). r1/r2/r3 préservent désormais XDG_RUNTIME_DIR quand
+  BROADWAY_DISPLAY est posé (pattern R3). Pins de non-régression ajoutés
+  dans test_refonte_r2.py (parcours AST : aucun constructeur
+  Adw./Gtk./cs_app. exécuté à l'import dans r1/r2/r3 ; XDG_RUNTIME_DIR
+  affecté après le garde-fou BROADWAY_DISPLAY). Objectif mesurable
+  atteint : « python3 -m unittest discover -s tests » headless termine
+  sans segfault et sans hack (249 tests, OK, 47 skips documentés = tests
+  de widgets). Point RESTE à arbitrer (hors périmètre demandé) :
+  tests/test_nautilus.py, test_notes.py et test_noyau.py écrasent
+  encore XDG_RUNTIME_DIR inconditionnellement à l'import — importés
+  avant r1 par discover, ils empêchent l'ouverture du display broadway
+  dans un discover complet sous broadway (les tests de widgets y sont
+  skippés silencieusement, sans segfault) ; étendre le même pattern à
+  ces trois modules rendrait le discover broadway pleinement
+  fonctionnel sans hack.
+
 ## Questions ouvertes pour l'utilisateur
 
 1. Validation de la maquette (structure, hiérarchie, microcopie) —

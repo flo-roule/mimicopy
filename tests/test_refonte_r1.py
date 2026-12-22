@@ -27,15 +27,22 @@ import unittest
 # Lot 3.1 — même bac à sable que test_notes.py : cs_noyau calcule ses chemins
 # à l'import à partir de HOME/XDG_* ; le bac à sable garantit qu'aucun effet
 # de bord n'atteint le vrai HOME, quel que soit l'ordre d'import des modules.
+# Dette de la contre-revue R3 : XDG_RUNTIME_DIR n'est écrasé que si aucun
+# backend broadway n'est demandé — le socket broadway y réside et doit
+# rester joignable lors de l'import de gi (le display s'ouvre à l'import,
+# sonde lot R3) ; pattern des tests R3.
 _BAC = tempfile.TemporaryDirectory(prefix="mimicopy-test-refonte-r1-")
 atexit.register(_BAC.cleanup)
 for _variable, _dossier in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
-                            ("XDG_DATA_HOME", "data"), ("XDG_RUNTIME_DIR", "runtime")):
+                            ("XDG_DATA_HOME", "data")):
     _chemin = os.path.join(_BAC.name, _dossier)
     os.makedirs(_chemin, exist_ok=True)
-    if _variable == "XDG_RUNTIME_DIR":
-        os.chmod(_chemin, 0o700)
     os.environ[_variable] = _chemin
+if not os.environ.get("BROADWAY_DISPLAY"):
+    _chemin = os.path.join(_BAC.name, "runtime")
+    os.makedirs(_chemin, exist_ok=True)
+    os.chmod(_chemin, 0o700)
+    os.environ["XDG_RUNTIME_DIR"] = _chemin
 
 
 def _gi_reel():
