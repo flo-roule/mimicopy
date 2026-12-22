@@ -76,11 +76,6 @@ Limites restantes :
   fichier déjà traité ; ce fail-open et le code de retour des remarques restent au lot 2.
 - `--liste --conflit demander` est encore converti en `ignorer`, la question ne portant
   que sur les éléments top-level ; ce comportement sera tranché au lot 2.
-- Bug préexistant tracé en revue du lot D2 (lot `fix:` séparé planifié) : trois sites
-  `ligne.printerr(...)` dans `app/cs_app.py` (commande inconnue, `copier` sans fichiers,
-  etc.) — `printerr` n'existe pas en PyGObject, d'où traceback et code de retour 0 au
-  lieu du code d'erreur prévu. Le site ajouté par D2 a été corrigé en `printerr_literal`
-  ; les trois sites préexistants restent à corriger.
 
 ## Lot 2 — Fiabiliser les résultats et la file Python
 
@@ -263,3 +258,13 @@ README mis à jour.
 - [x] Lot 8 terminé, vérifié et revu à froid.
 - [x] Lot 9 terminé, vérifié et revu à froid.
 - [x] Lot 10 terminé, vérifié, revu à froid et commité.
+- [x] Fix séparé `vibe/fix-printerr` (bug préexistant signalé par la revue du lot D2,
+  tracée dans « Limites restantes » sur la branche du lot D2) : les trois sites
+  `ligne.printerr(...)` de `do_command_line` dans `app/cs_app.py` (commande inconnue,
+  `copier` sans fichiers, `deplacer --miroir`) passent à `ligne.printerr_literal(...)`
+  — `printerr` n'existe pas en PyGObject (seuls `print_literal`/`printerr_literal`
+  sont exposés) : avant, `AttributeError`, traceback et code de retour 0 au lieu du
+  code 2 prévu. Preuves rouge/vert par exécution de copies isolées dans
+  `/tmp` (APP_ID unique, backend broadway GTK4 et bus D-Bus privés, HOME jetable) :
+  sur le code d'origine les 3 chemins sortent en traceback + exit 0 ; après correctif,
+  message clair sur stderr + exit 2. Aucun test existant ne pinçait ces chemins.
