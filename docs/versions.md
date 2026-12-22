@@ -17,6 +17,27 @@ version de l'application (`VERSION` dans cs_noyau.py), ex. `## 2.1` et non
 Le jour d'une release, renommer la section « en préparation » en version
 publiée et mettre à jour VERSION et Cargo.toml.
 
+## 2.3 (en préparation)
+
+- Mode simulation (dry-run) `--simulation` pour `copier`, `deplacer` et
+  `miroir` : aucune création, modification ou suppression de fichier, rien
+  dans l'historique ni dans l'état persistant ; un événement JSON « action »
+  par opération qui aurait été faite (chemins exacts) ; code de retour
+  identique au mode réel pour tout échec détectable sans écrire (une
+  simulation suppose que les écritures réussiraient : permissions en
+  écriture, disque plein, stockage défaillant non détectés) ; verrou de
+  destination pris comme en réel ; `verifier --simulation` et
+  `--attendu --simulation` refusés explicitement (code 64).
+- Côté application : simulation lançable depuis la fenêtre « Coller avec
+  Mimicopy » (case dédiée) ou en ligne de commande
+  (`mimicopy copier --simulation --vers DOSSIER fichiers…`) ; badge
+  « Simulation » dans la file d'attente et sur la carte d'opération ; bilan
+  « ce que le mode réel aurait fait » ; questions interactives posées comme
+  en réel ; rien dans l'historique (l'icône de la barre du haut n'affiche
+  pas les simulations) ; la case « Toujours faire ce choix » des dialogues
+  est grisée en simulation — un choix fait pendant un dry-run n'est pas
+  persisté dans la configuration.
+
 ## 2.2
 
 Changements depuis la 2.1 :

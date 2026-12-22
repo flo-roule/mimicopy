@@ -1,7 +1,9 @@
 # Plan — Dry-run (mode simulation) de Mimicopy
 
-Statut : cadrage soumis à validation utilisateur. Aucune implémentation
-avant validation.
+Statut : cadrage validé par l'utilisateur. **D1 (moteur) fait, revu à froid et
+commité (9ef0158)** ; **D2 (application) fait, revu à froid et commité
+(3786334)** ; **D3 (documentation et finition) en cours** sur la branche
+`vibe/dry-run`. Ne pas merger avant revue de D3.
 
 ## Objectif
 
@@ -97,14 +99,17 @@ JSON Lines. Le code de retour reflète ce que le mode réel aurait produit
   des actions, zéro effet de bord, code de retour identique, refus
   verifier) : fichiers `moteur/src/main.rs`, `moteur/src/operation.rs`,
   nouveau fichier de tests d'intégration dédié. Critères : CA1, CA2,
-  CA3, CA6, CA7, CA8 côté moteur. Effort : L.
+  CA3, CA6, CA7, CA8 côté moteur. Effort : L. **Fait — commit 9ef0158.**
 - **Lot D2 — Application** (tâche simulation dans la file, affichage
   distinct, dialogues réutilisés, pas d'historique) : fichiers
   `app/cs_noyau.py`, `app/cs_app.py`, `tests/test_noyau.py`. Critères :
-  CA4, CA5 côté app. Effort : M.
+  CA4, CA5 côté app. Effort : M. **Fait — commit 3786334** (après revue à
+  froid : `printerr_literal`, garde du handler « Détails », arbitrage
+  utilisateur « config.json non persistée en simulation »).
 - **Lot D3 — Documentation et finition** : README (section usage),
   `docs/versions.md` (section de la prochaine version), aide `--help`.
-  Critère : doc exacte par rapport au code. Effort : S.
+  Critère : doc exacte par rapport au code. Effort : S. **En cours** —
+  inclut l'E2E automatisé avec le vrai moteur (note c ci-dessous).
 
 Chaque lot : tests rouge d'abord, pipeline `tools/check.sh` vert,
 revue à froid avant commit, commit conventionnel séparé, travail sur
@@ -156,11 +161,16 @@ branche dédiée (celle-ci) avec PR à la fin.
   cours » pendant une simulation. Limite ASSUMÉE, conséquence directe
   de CA4 — ne pas « corriger » en réintroduisant la tâche dans
   etat.json, ce qui violerait CA4.
-- **(c) Pas d'E2E automatisé avec le vrai moteur dans le lot D2** : la
-  revue à froid en a exécuté un (qui passe) mais il n'est pas commité.
-  Les tests du lot sont unitaires headless (cs_noyau, sans GTK) ; à
-  compléter en D3 si souhaité (ex. scénario pilotant `File` avec le
-  binaire réel dans un bac à sable HOME/XDG).
+- **(c) E2E automatisé avec le vrai moteur** : la revue à froid de D2 en
+  avait exécuté un (qui passe) sans le commiter. **Résolu en D3** :
+  `tests/test_simulation_e2e.py` — headless, invoque le binaire compilé
+  (`moteur/target/release/mimicopy-moteur`, même chemin que
+  `tests/integration.sh`) en sous-processus dans un bac à sable
+  HOME/XDG_* jetable ; vérifie zéro effet de bord (instantané octet par
+  octet source + destination), actions émises, verrou pris dans le
+  runtime sandboxé, et mode réel sans événement « action ». Sauté avec
+  raison si le binaire n'est pas compilé (hors `tools/check.sh`, qui
+  compile avant les tests Python).
 - **(d) Arbitrage utilisateur (après revue à froid D2) — config.json en
   simulation : CONDITIONNÉ** : la case « Toujours faire ce choix » du
   dialogue de conflits (`DialogueConflits`) est **grisée** en simulation
@@ -179,8 +189,16 @@ branche dédiée (celle-ci) avec PR à la fin.
 
 ## Questions ouvertes pour l'utilisateur
 
-- Validation des choix 1 à 8 ci-dessus (notamment : nom du flag,
-  verrou pris pendant la simulation, refus de `verifier --simulation`,
-  périmètre app inclus dès le départ).
-- Faut-il un rendu « simulation » dans l'historique exporté (CSV) ?
-  Proposé : non (rien dans l'historique).
+Questions initiales (validation des choix 1 à 9, rendu « simulation » dans
+l'historique exporté CSV) : **tranchées** — choix validés et implémentés
+tels quels (rien dans l'historique, donc rien à exporter).
+
+Restent ouvertes :
+
+- **Entrée de menu « Simuler » dans l'extension Fichiers (Nautilus)** :
+  à cadrer séparément (lot dédié, hors D1-D3) — **non implémentée**.
+  En attendant, `--simulation` est utilisable en terminal
+  (`mimicopy copier --simulation --vers DOSSIER fichiers…`) et via la case
+  « Simulation » de la fenêtre « Coller avec Mimicopy ».
+- **E2E automatisé avec le vrai moteur** : résolu en D3
+  (`tests/test_simulation_e2e.py`, voir note c) — consigné ici pour trace.
