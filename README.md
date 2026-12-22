@@ -30,10 +30,47 @@ sont repris.
   l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
   le menu de l'icône (« Notes de version ») ou la commande `mimicopy --notes-version`.
   La version installée y est mise en évidence.
-- **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier`).
+- **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier` ;
+  `--simulation` pour un dry-run, voir la section dédiée ci-dessous).
 
 Toutes les opérations passent par une **file d'attente** et s'exécutent l'une après
 l'autre. Vous pouvez réordonner ou retirer celles qui attendent, ou suspendre la file.
+
+## Simulation (dry-run)
+
+`--simulation` permet de voir ce qu'une opération **aurait** faite sans rien écrire :
+aucune création, modification ou suppression de fichier (destination, backups
+`.mimicopy-backup-*`, temporaires) — hors fichiers de verrou, créés comme en réel —,
+rien dans l'historique ni dans l'état persistant,
+et la configuration n'est pas modifiée depuis les dialogues.
+
+- **Terminal** : `mimicopy copier --simulation --vers DOSSIER fichiers…`
+  (aussi `deplacer` et `--miroir`). `verifier --simulation` est refusé
+  (code 2 côté application, 64 côté moteur) : la vérification n'écrit déjà rien,
+  la simulation y est sans objet. Côté moteur, `--attendu --simulation` est
+  également refusé (code 64).
+- **Application** : case « Simulation : voir ce qui serait fait, sans rien écrire »
+  dans la fenêtre « Coller avec Mimicopy ». La tâche porte un badge « Simulation »
+  (file d'attente et carte d'opération) et son bilan liste « ce que le mode réel
+  aurait fait ».
+- **Sortie moteur** : en plus du flux JSON habituel, un événement `action` par
+  opération qui aurait été faite (`copier`, `renommer`, `supprimer-source`,
+  `supprimer-miroir`, `restaurer-backup`, `supprimer-backup`, `ecrire-empreintes`),
+  avec les chemins exacts. Ce flux est réservé à la simulation : en mode réel,
+  aucun événement `action` n'est émis.
+- **Questions interactives** (conflits, miroir, backups orphelins) : posées comme
+  en réel, et la simulation suit vos réponses.
+- **Verrou de destination** : pris comme en réel pendant toute la simulation —
+  une vraie opération sur la même destination attend (attente visible et
+  annulable, comme aujourd'hui).
+- **Limites** : le code de retour est identique au mode réel pour tout échec
+  détectable sans écrire ; une simulation suppose que les écritures réussiraient —
+  permissions en écriture, disque plein et stockage défaillant ne sont **pas**
+  détectés (destination en lecture seule : simulation code 0, réel code 1).
+  L'icône de la barre du haut n'affiche pas les simulations (« Aucune copie en
+  cours » pendant une simulation), et la case « Toujours faire ce choix » des
+  dialogues de conflits y est grisée : un choix fait pendant une simulation
+  n'est pas persisté dans la configuration.
 
 ## Ce que fait chaque copie
 
