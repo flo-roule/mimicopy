@@ -408,6 +408,99 @@ def titre_operation(d):
     return f"{verbe} de {quoi}"
 
 
+# ---------------------------------------------------- simulation (lot D2) --
+
+def cle_action_simulation(ev):
+    """Lot D2 — clé de rendu d'un événement « action » (fonction pure).
+
+    Événements émis par le moteur EN --simulation UNIQUEMENT (garde-fou
+d'exécution du lot D1 : jamais en mode réel). Note D1 (a) : le type
+« renommer » couvre AUSSI le déplacement direct sur le même disque ; le
+renommage de conflit porte une « empreinte », le déplacement direct non —
+c'est ce qui les distingue pour le rendu. Types inconnus (moteur plus
+récent) : la chaîne est conservée telle quelle et le résumé la libelle
+génériquement ; type absent ou non textuel : « inconnu ».
+    """
+    a = ev.get("action")
+    if not isinstance(a, str):
+        return "inconnu"
+    if a == "renommer":
+        return "renommer-conflit" if ev.get("empreinte") else "renommer-direct"
+    return a
+
+
+LIBELLES_ACTIONS_SIMULATION = {
+    "copier": "fichier(s) qui auraient été copiés",
+    "renommer-conflit": "fichier(s) qui auraient été renommés (conflit : les deux versions conservées)",
+    "renommer-direct": "élément(s) qui auraient été déplacés instantanément (même disque)",
+    "supprimer-source": "original(aux) qui auraient été supprimés (déplacement)",
+    "supprimer-miroir": "élément(s) qui auraient été supprimés de la destination (miroir)",
+    "restaurer-backup": "sauvegarde(s) orpheline(s) qui auraient été restaurée(s)",
+    "supprimer-backup": "sauvegarde(s) orpheline(s) qui auraient été supprimée(s)",
+    "ecrire-empreintes": "fichier d'empreintes qui aurait été écrit dans la destination",
+}
+
+
+def resume_actions_simulation(compteurs):
+    """Lot D2 — lignes de résumé françaises des actions « auraient été »
+    (fonction pure, testable sans GTK).
+
+    `compteurs` : {clé de rendu: nombre}, tel que tenu par
+    Tache.actions_compteurs (voir cle_action_simulation). L'ordre de
+    LIBELLES_ACTIONS_SIMULATION est conservé ; les clés inconnues (moteur
+    plus récent) sont ajoutées en fin avec un libellé générique. Compteurs
+    absents, nuls, négatifs ou non entiers sont ignorés.
+    """
+    def valide(n):
+        return isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+    lignes = [f"{compteurs[cle]} {libelle}"
+              for cle, libelle in LIBELLES_ACTIONS_SIMULATION.items()
+              if valide(compteurs.get(cle))]
+    lignes += [f"{n} action(s) de type « {cle} »"
+               for cle, n in compteurs.items()
+               if cle not in LIBELLES_ACTIONS_SIMULATION and valide(n)]
+    return lignes
+
+
+def resume_simulation(t):
+    """Lot D2 — bilan d'une tâche lancée en simulation (dry-run).
+
+    N'utilise JAMAIS le champ « historique » de l'événement « fin » : en
+    simulation il indique le chemin que le mode RÉEL écrirait — fichier
+    INEXISTANT (note du lot D1, CA4). Le bilan dit ce qui aurait été fait
+    et rappelle que rien n'a été écrit. Note D1 (b) rappelée en fin de
+    bilan quand des copies sont simulées : le type « copier » couvre aussi
+    les liens symboliques et l'installation d'un temporaire déjà complet.
+    """
+    f = t.fin or {}
+    if t.etat == "erreur":
+        return f.get("message", "Erreur inconnue.")
+    if t.etat == "annule":
+        morceaux = ["Simulation annulée : aucun fichier n'a été créé, modifié ou supprimé."]
+    elif t.etat == "erreurs":
+        morceaux = ["Simulation terminée avec des erreurs : aucun fichier n'a été créé, "
+                    "modifié ou supprimé."]
+    else:
+        morceaux = ["Simulation terminée : aucun fichier n'a été créé, modifié ou supprimé."]
+    actions = resume_actions_simulation(t.actions_compteurs)
+    if actions:
+        morceaux.append("Ce que le mode réel aurait fait :")
+        morceaux += ["• " + l for l in actions]
+    else:
+        morceaux.append("Aucune opération sur les fichiers n'aurait été faite.")
+    if f.get("echecs"):
+        morceaux.append(f"⚠ {f['echecs']} fichier(s) en échec — le mode réel échouerait "
+                        "au même endroit (échec détectable sans écrire).")
+    for r in (f.get("remarques") or [])[:6]:
+        morceaux.append("• " + r)
+    if t.actions_compteurs.get("copier"):
+        morceaux.append("Note : en simulation, « copier » couvre aussi les liens symboliques "
+                        "et l'installation d'un temporaire déjà complet (limite documentée "
+                        "du moteur, lot D1).")
+    return "\n".join(morceaux)
+
+
 # ------------------------------------------------------------------ tâches --
 
 def _compteur_exhaustif(question, cle, liste):
@@ -583,6 +676,10 @@ class Tache:
         self.echantillons = []  # (fraction faite, débit, phase)
         self.question = None
         self.attente_verrou = None  # lot 4 : dernier événement « attente_verrou » (attente d'un verrou interprocessus)
+        # Lot D2 : compteurs exacts des événements « action » émis en
+        # simulation (clés de rendu : voir cle_action_simulation) — pilote
+        # le bilan « ce que le mode réel aurait fait » (resume_simulation).
+        self.actions_compteurs = {}
         self.proc = None
         self.ecouteurs = []
         self._titre = titre
@@ -593,9 +690,26 @@ class Tache:
             return self._titre
         return titre_operation({"sources": self.sources, "type": self.mode})
 
+    @property
+    def simulation(self):
+        """Lot D2 : vraie si la tâche est un dry-run (--simulation moteur).
+
+        Source unique de vérité : l'option « simulation » du dict options
+        (même pattern que « miroir »). Jamais issue de la configuration :
+        une simulation se décide tâche par tâche, pas comme réglage global.
+        """
+        return bool(self.options.get("simulation"))
+
     def arguments(self, cfg):
         o = {**cfg, **self.options}
         a = [moteur(), self.mode]
+        if o.get("simulation"):
+            # Lot D2 : dry-run, transmis dans TOUS les modes — le moteur
+            # refuse explicitement les combinaisons sans objet (verifier,
+            # --attendu) avec code 64 et message explicite (lot D1) : aucune
+            # combinaison n'est avalée silencieusement côté application
+            # (leçon du fix --limite du lot 7, défense en profondeur).
+            a.append("--simulation")
         if self.mode != "verifier":
             a += ["--vers", self.dest, "--conflit", o["conflit"], "--conflit-different", o["conflit_different"],
                   "--essais", str(o["essais"])]
@@ -683,6 +797,16 @@ class Tache:
             self.attente_verrou = ev
         elif t == "verrou_pris":
             self.attente_verrou = None
+        elif t == "action":
+            # Lot D2 : événements « action » émis par le moteur EN
+            # SIMULATION UNIQUEMENT (garde-fou d'exécution D1 : jamais en
+            # mode réel, le flux JSON réel est inchangé). Avant ce lot ils
+            # tombaient en fall-through SANS plantage et étaient déjà
+            # notifiés aux écouteurs (l'appel _notifier en fin de méthode,
+            # commun à tous les types) — comportement conservé ; on les
+            # compte ici pour le bilan « ce qui aurait été fait ».
+            cle = cle_action_simulation(ev)
+            self.actions_compteurs[cle] = self.actions_compteurs.get(cle, 0) + 1
         elif t == "fin":
             self.fin = ev
             self.attente_verrou = None
@@ -857,7 +981,16 @@ def ecrire_etat(file):
         try:
             os.makedirs(os.path.dirname(ETAT), exist_ok=True)
             c = file.courante()
-            d = {"maj": time.time(), "attente": len(file.en_attente()), "en_cours": None, "pause_file": file.en_pause}
+            # Lot D2 (CA4) : une tâche simulation n'est JAMAIS enregistrée
+            # dans l'état persistant (lu par l'icône de la barre du haut) —
+            # ni comme opération en cours, ni dans le compte des opérations
+            # en attente. Pendant une simulation, l'icône affiche donc
+            # « Aucune copie en cours » : c'est le prix assumé de l'invariant
+            # « aucune trace persistante d'une simulation ».
+            if c is not None and c.simulation:
+                c = None
+            attente = sum(1 for t in file.en_attente() if not t.simulation)
+            d = {"maj": time.time(), "attente": attente, "en_cours": None, "pause_file": file.en_pause}
             if c:
                 p = c.dernier
                 d["en_cours"] = {

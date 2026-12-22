@@ -56,8 +56,34 @@
 //!                           invalide, un algorithme inconnu ou une
 //!                           empreinte vide sont des erreurs explicites.
 //!   --attente-reseau S      attente maximale d'une reconnexion (défaut : 600)
+//!   --simulation             dry-run (copier/deplacer/miroir) : AUCUNE écriture
+//!                           persistante (destination, backups
+//!                           .mimicopy-backup-*, temporaires, renommages,
+//!                           suppressions, historique) ; un événement « action »
+//!                           est émis par opération qui aurait été faite
+//!                           (copier, supprimer-source, renommer,
+//!                           supprimer-miroir, restaurer-backup,
+//!                           supprimer-backup, ecrire-empreintes ; champs
+//!                           source, destination, empreinte le cas échéant) ;
+//!                           les questions interactives (conflits, miroir,
+//!                           backups orphelins) sont posées comme en réel et
+//!                           leurs réponses honorées ; le verrou de destination
+//!                           est pris comme en réel pendant toute la
+//!                           simulation ; le code de retour est identique au
+//!                           mode réel pour tout échec détectable sans écrire —
+//!                           une simulation suppose que les écritures
+//!                           réussiraient : permissions en écriture, disque
+//!                           plein et stockage défaillant ne sont PAS détectés.
+//!                           Refusé explicitement (code 64)
+//!                           avec « verifier » (qui n'écrit jamais rien) et
+//!                           avec --attendu (réservé à verifier) ; --liste
+//!                           reste utilisable. Seuls fichiers écrits : ceux
+//!                           du verrou de destination.
 //!
-//! Sortie : un événement JSON par ligne. Entrée : commandes « pause »,
+//! Sortie : un événement JSON par ligne. En --simulation, s'y ajoutent les
+//! événements « action » (absents du mode réel, dont le flux est inchangé) ;
+//! rien n'est écrit dans l'historique (le champ « historique » de l'événement
+//! « fin » indique le chemin que le mode réel écrirait). Entrée : commandes « pause »,
 //! « reprendre », « annuler », « limite N », « conflit X », « miroir oui|non »,
 //! « backups restaurer|supprimer|ignorer » (lot 10 : sauvegardes orphelines
 //! `.mimicopy-backup-*` détectées après acquisition du verrou, question posée
@@ -140,6 +166,7 @@ fn main() {
         attendu: None,
         attente_max: 600,
         tampon: 1 << 20,
+        simulation: false,
     };
     let mut fin_options = false;
     while let Some(a) = args.next() {
@@ -176,6 +203,7 @@ fn main() {
             "--liste" => cfg.liste = Some(PathBuf::from(valeur())),
             "--attendu" => cfg.attendu = Some(PathBuf::from(valeur())),
             "--attente-reseau" => cfg.attente_max = valeur().parse().unwrap_or(600),
+            "--simulation" => cfg.simulation = true,
             "--aide" | "--help" => aide(),
             _ => sortir(&format!("option inconnue : {}", a)),
         }
@@ -188,6 +216,21 @@ fn main() {
     }
     if mode == Mode::Deplacer && cfg.miroir {
         sortir("--miroir est incompatible avec deplacer");
+    }
+    // Lot D1 (dry-run, docs/plan-dry-run.md) : « verifier --simulation » est
+    // refusé explicitement (code 64) plutôt qu'accepté sans effet — verifier
+    // n'écrit jamais rien, la simulation y est sans objet (leçon du fix
+    // --limite du lot 7 : une combinaison sans objet ne doit pas être
+    // laissée silencieuse).
+    if mode == Mode::Verifier && cfg.simulation {
+        sortir(
+            "--simulation est refusé avec verifier : la vérification n'écrit rien, la simulation y est sans objet",
+        );
+    }
+    // --attendu n'a de sens que pour « verifier » : sa combinaison avec
+    // --simulation est sans objet dans TOUS les modes, refusée explicitement.
+    if cfg.simulation && cfg.attendu.is_some() {
+        sortir("--attendu est réservé à verifier : combinaison sans objet avec --simulation");
     }
     // Durcissement « demander:* » (défense en profondeur) — hook de TEST
     // uniquement, compilé sous #[cfg(debug_assertions)] donc INERTE dans le
