@@ -1542,7 +1542,7 @@ class Application(Gtk.Application):
             return 0
         mode = args[0]
         if mode not in ("copier", "deplacer", "verifier"):
-            ligne.printerr(f"Commande inconnue : {mode}\n")
+            ligne.printerr_literal(f"Commande inconnue : {mode}\n")
             return 2
         dest, options, chemins = None, {}, []
         it = iter(args[1:])
@@ -1560,10 +1560,10 @@ class Application(Gtk.Application):
                 chemins.append(a)
         chemins = [os.path.normpath(os.path.join(cwd, c)) for c in chemins]
         if not chemins:
-            ligne.printerr("Aucun fichier.\n")
+            ligne.printerr_literal("Aucun fichier.\n")
             return 2
         if mode == "deplacer" and options.get("miroir"):
-            ligne.printerr("Le mode miroir est incompatible avec un déplacement.\n")
+            ligne.printerr_literal("Le mode miroir est incompatible avec un déplacement.\n")
             return 2
         if mode == "verifier" and options.get("simulation"):
             # Lot D2 : défense en profondeur — le moteur refuse aussi
