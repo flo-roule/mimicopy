@@ -1,0 +1,59 @@
+# Plan : version unique, version visible et « Nouveautés »
+
+Validé le 23/12/2026. Base : `origin/main` (468b6a8). Effort : M.
+Mimicopy sert d'essai au skill « publication » (règles de version et de changelog).
+
+Objectif : un seul numéro de version, visible partout où il aide à situer un
+retour, et un changelog lisible par l'utilisateur dans l'application.
+
+## Lots et critères d'acceptation
+
+### 1. Version unique (2.2.0)
+
+- [ ] `.publication.toml` déclare `app/cs_noyau.py`, `moteur/Cargo.toml` et
+      `moteur/Cargo.lock` ; `publier.py controler` affiche 2.2.0.
+- [ ] Un écart entre deux emplacements fait échouer `controler`.
+- [ ] `installer.sh` lit la version dans `cs_noyau.py` ; ni lui ni le README ne
+      répètent le numéro courant.
+
+### 2. Version visible
+
+- [ ] Commit étiqueté `vX.Y.Z` sans modification : `2.2.0`. Sinon
+      `2.2.0+468b6a8`, suivi de `.modifie` si des fichiers suivis ont changé.
+- [ ] Lancement depuis les sources : `2.2.0+sources`. Archive sans dépôt git :
+      version seule. Commit illisible : `2.2.0+inconnu`.
+- [ ] « À propos » affiche cette version, sélectionnable.
+- [ ] `mimicopy --version` répond sans écran ni instance ouverte et donne aussi la
+      version du moteur.
+- [ ] Historique : champ `application` ; le champ `version` (format) reste à 1 ;
+      un ancien historique reste lisible.
+- [ ] Export CSV : colonne « version de Mimicopy » ajoutée à la fin.
+
+### 3. Nouveautés
+
+- [ ] `CHANGELOG.md` remplace `docs/versions.md`, est installé à côté de
+      l'application et retiré à la désinstallation ; l'ancien `versions.md` est
+      retiré à la mise à jour.
+- [ ] Rubriques et dates lisibles, version installée signalée, message si le
+      fichier manque ; aucun accès réseau.
+- [ ] `--nouveautes` ouvre l'écran ; `--notes-version` marche toujours.
+
+### 4. Contrôles
+
+- [ ] `tools/publier.py` : copie du script du skill, à l'identique.
+- [ ] `tools/check.sh` : `controler` toujours bloquant ; `message` bloquant sur
+      une PR testée par Testos, sinon « -- ignoré : ».
+
+## Démarrer le changelog
+
+Les sections 2.2.0 et antérieures sont rédigées à la main à partir de
+`docs/versions.md`. Les phrases des changements suivants (#8 à #11) sont dans la
+PR de ce chantier. Première publication : `preparer --depuis 468b6a8`.
+
+## Points d'attention
+
+- `vibe/refonte-ui` réécrit « À propos » et « Notes de version » : au rebase,
+  reprendre `N.version_affichee()`, `CHANGELOG.md` et les rubriques.
+- La version de l'application est transmise au moteur par la variable
+  `MIMICOPY_APPLICATION`, pas par une option : un moteur plus ancien resté dans
+  `bin/` refuserait l'option et toutes les copies échoueraient.
