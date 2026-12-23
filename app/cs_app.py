@@ -179,8 +179,8 @@ def fermer_sur_echap(fenetre):
 
 def outiller_fenetre(fenetre, titre, icone=None):
     """Lot R1 — chrome au style cible de la refonte libadwaita : pose un
-    Adw.ToolbarView avec un Adw.HeaderBar (titre centré, contrôles CSD
-    natifs) sur `fenetre` et renvoie la ToolbarView, dont le contenu reste
+    Adw.HeaderBar (barre de titre, contrôles CSD natifs) et une
+    Adw.ToolbarView sur `fenetre`, et renvoie la ToolbarView, dont le contenu reste
     à poser par l'appelant (vue.set_content(...)).
 
     Sur une fenêtre TRANSITOIRE (transient_for posé), GTK n'affiche que le
@@ -200,7 +200,8 @@ def outiller_fenetre(fenetre, titre, icone=None):
         image = Gtk.Image.new_from_icon_name(icone)
         image.set_pixel_size(24)
         barre.pack_start(image)
-    vue.add_top_bar(barre)
+    # Barre de la fenêtre et non de la vue : sinon GTK ajoute la sienne au-dessus.
+    fenetre.set_titlebar(barre)
     fenetre.set_child(vue)
     return vue
 
@@ -472,7 +473,10 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
                 rangee += 1
                 paire = 0
             else:
-                v = lbl("—", "cs-valeur", ellipsize=Pango.EllipsizeMode.MIDDLE)
+                # Enveloppée et non ellipsée : à 360 px, « 0 o… o » est illisible.
+                v = lbl("—", "cs-valeur", wrap=True)
+                v.set_yalign(0)
+                n.set_yalign(0)
                 v.set_hexpand(True)
                 colonne = (paire % 2) * 2
                 self.grille.attach(n, colonne, rangee, 1, 1)
