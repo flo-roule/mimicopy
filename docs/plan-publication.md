@@ -41,7 +41,7 @@ retour, et un changelog lisible par l'utilisateur dans l'application.
 ### 4. Contrôles
 
 - [x] `tools/publier.py` : copie du script du skill, à l'identique.
-- [ ] `tools/check.sh` : `controler` toujours bloquant ; `message` bloquant sur
+- [x] `tools/check.sh` : `controler` toujours bloquant ; `message` bloquant sur
       une PR testée par Testos, sinon « -- ignoré : ».
 
 ## Démarrer le changelog

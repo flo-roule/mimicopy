@@ -210,7 +210,8 @@ Le pipeline qualité et sécurité se lance d'une commande :
 bash tools/check.sh
 ```
 
-Il enchaîne : compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
+Il enchaîne : concordance des versions et du changelog, message de la PR (avec Testos),
+compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
 (`unittest`), lint Rust (`clippy`) et Python (`ruff`), analyse sécurité Python (`bandit`),
 audit des dépendances Rust (`cargo-audit`), détection de secrets (`gitleaks`), analyse
 statique (`semgrep`, règles du projet dans `.semgrep.yml`) et tests d'intégration du
@@ -218,3 +219,10 @@ binaire compilé.
 
 Les pull requests sont testées automatiquement sur la machine de développement par
 [Testos](https://github.com/boudicourt/testos), qui poste le résultat sur la PR.
+
+**Version et changelog.** La description d'une PR `feat`, `fix` ou `perf` contient une ou
+plusieurs lignes `Changelog: phrase pour l'utilisateur` (ou `Changelog: aucun`), chacune
+sur une seule ligne. `python3 tools/publier.py preparer` en tire la prochaine version et
+la section de `CHANGELOG.md`, sur une branche dédiée. Les emplacements de la version sont
+déclarés dans `.publication.toml`. Tant que le tag `v2.2.0` n'existe pas, la première
+publication demande `preparer --depuis 468b6a8`.
