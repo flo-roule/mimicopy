@@ -75,7 +75,26 @@ echo "== Tests unitaires Rust =="
 en_isolation cargo test --locked --manifest-path moteur/Cargo.toml 2>&1
 
 echo "== Tests unitaires Python =="
-en_isolation python3 -m unittest discover -s tests -v 2>&1
+# Sans l'écran de la session : sa police et son échelle changeraient les mesures.
+en_isolation env -u DISPLAY -u WAYLAND_DISPLAY python3 -m unittest discover -s tests -v 2>&1
+
+echo "== Tests d'interface (écran virtuel) =="
+# Lancés à part : en découverte groupée, d'autres modules changent XDG_RUNTIME_DIR
+# avant l'ouverture de l'écran, et ces tests seraient sautés.
+if command -v gtk4-broadwayd >/dev/null 2>&1; then
+    ecran=$((100 + $$ % 800))
+    en_isolation gtk4-broadwayd --unixsocket "$BAC/runtime/http" ":$ecran" > "$BAC/ecran.log" 2>&1 &
+    pid_ecran=$!
+    trap 'kill "$pid_ecran" 2>/dev/null; rm -rf "$BAC"' EXIT
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        grep -q "Listening" "$BAC/ecran.log" && break
+        sleep 0.5
+    done
+    en_isolation env -u DISPLAY -u WAYLAND_DISPLAY GDK_BACKEND=broadway BROADWAY_DISPLAY=":$ecran" \
+        python3 -m unittest tests.test_refonte_r1 tests.test_refonte_r2 tests.test_refonte_r3 2>&1
+else
+    echo "-- ignoré : gtk4-broadwayd absent (paquet libgtk-4-bin)"
+fi
 
 echo "== Lint Rust (clippy) =="
 cargo clippy --locked --manifest-path moteur/Cargo.toml -- -D warnings 2>&1
