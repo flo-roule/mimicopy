@@ -462,28 +462,36 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
                  ("donnees", "Données"), ("fichiers", "Fichiers"), ("debit", "Débit"),
                  ("temps", "Temps"), ("erreurs", "Erreurs"), ("reseau", "Réseau"),
                  ("attente", "Attente"), ("verrou", "Verrou")]
-        rangee, paire = 0, 0
+        # Les valeurs courtes vont dans un Adw.WrapBox : par deux quand la
+        # largeur le permet, une par ligne sinon (360 px), sans ellipse.
+        courtes = Adw.WrapBox()
+        courtes.set_child_spacing(16)
+        courtes.set_line_spacing(6)
+        # Sans cette borne, la colonne demande la place de toutes les valeurs sur
+        # une ligne et le format paysage perd ses deux colonnes.
+        courtes.set_natural_line_length(288)
+        largeur_noms = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self.cellules = {}
+        rangee = 0
         for cle, nom in stats:
             n = lbl(nom, "dim-label")
+            n.set_yalign(0)
+            largeur_noms.add_widget(n)
+            v = lbl("—", "cs-valeur", wrap=True)
+            v.set_hexpand(True)
             if cle in pleines_largeur:
-                v = lbl("—", "cs-valeur", wrap=True)
-                v.set_hexpand(True)
                 self.grille.attach(n, 0, rangee, 1, 1)
-                self.grille.attach(v, 1, rangee, 3, 1)
+                self.grille.attach(v, 1, rangee, 1, 1)
                 rangee += 1
-                paire = 0
             else:
-                # Enveloppée et non ellipsée : à 360 px, « 0 o… o » est illisible.
-                v = lbl("—", "cs-valeur", wrap=True)
-                v.set_yalign(0)
-                n.set_yalign(0)
-                v.set_hexpand(True)
-                colonne = (paire % 2) * 2
-                self.grille.attach(n, colonne, rangee, 1, 1)
-                self.grille.attach(v, colonne + 1, rangee, 1, 1)
-                if paire % 2 == 1:
+                if not self.cellules:
+                    self.grille.attach(courtes, 0, rangee, 2, 1)
                     rangee += 1
-                paire += 1
+                cellule = Gtk.Box(spacing=16, hexpand=True)
+                cellule.append(n)
+                cellule.append(v)
+                courtes.append(cellule)
+                self.cellules[cle] = cellule
             self.valeurs[cle] = v
             self.lignes[cle] = (n, v)
 
@@ -639,6 +647,8 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         n, v = self.lignes[cle]
         n.set_visible(visible)
         v.set_visible(visible)
+        if cle in self.cellules:
+            self.cellules[cle].set_visible(visible)
         v.set_label(texte)
 
     def rafraichir(self):
