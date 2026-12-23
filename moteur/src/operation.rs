@@ -1291,6 +1291,14 @@ impl Ctx {
             _ if fs::metadata(&tmp).map(|m| m.is_file()).unwrap_or(false) => (tmp.clone(), true),
             _ => return Some(self.copier(slot, src, dst, taille)),
         };
+        // Test uniquement (version de débogage) : le fichier présent disparaît
+        // juste après sa découverte.
+        #[cfg(debug_assertions)]
+        if let Ok(nom) = std::env::var("CS_TEST_DISPARITION") {
+            if !self.cfg.simulation && candidat.file_name().is_some_and(|n| n == nom.as_str()) {
+                let _ = fs::remove_file(&candidat);
+            }
+        }
         let mc = fs::metadata(&candidat).ok()?;
         let lc = mc.len();
         self.occuper(slot, src, taille + lc);
