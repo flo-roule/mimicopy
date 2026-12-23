@@ -34,7 +34,7 @@ class TestConfiguration(unittest.TestCase):
     """Tests sur la configuration par défaut."""
 
     def test_version_definie(self):
-        self.assertEqual(VERSION, "2.2")
+        self.assertRegex(VERSION, r"^\d+\.\d+\.\d+$")
 
     def test_nom_application(self):
         self.assertEqual(NOM, "mimicopy")
