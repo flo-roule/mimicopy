@@ -233,15 +233,25 @@ VERSION="$(version_a_installer)" \
   || { echo "ERREUR : version illisible dans app/cs_noyau.py, installation interrompue." >&2; exit 1; }
 
 # ---------------------------------------------------------------- moteur --
+# Le moteur doit avoir le numéro de l'application : un ancien binaire resté dans
+# bin/ ne connaît pas toutes ses options.
+MOTEUR_ATTENDU="mimicopy-moteur ${VERSION%%+*}"
 MOTEUR="$ICI/bin/mimicopy-moteur"
-if ! "$MOTEUR" --version >/dev/null 2>&1; then
-  echo "Le moteur fourni ne fonctionne pas sur ce système : compilation depuis les sources…"
+annonce="$("$MOTEUR" --version 2>/dev/null || true)"
+if [[ "$annonce" != "$MOTEUR_ATTENDU" ]]; then
+  echo "Le moteur fourni est absent, inutilisable ici ou d'une autre version (${annonce:-aucune réponse}) :"
+  echo "compilation depuis les sources…"
   if ! command -v cargo >/dev/null 2>&1; then
     echo "Rust est nécessaire pour cela : https://rustup.rs (puis relancez l'installateur)."
     exit 1
   fi
   (cd "$ICI/moteur" && cargo build --release --locked)
   MOTEUR="$ICI/moteur/target/release/mimicopy-moteur"
+  annonce="$("$MOTEUR" --version 2>/dev/null || true)"
+  if [[ "$annonce" != "$MOTEUR_ATTENDU" ]]; then
+    echo "ERREUR : le moteur compilé annonce « ${annonce:-rien} » au lieu de « $MOTEUR_ATTENDU »." >&2
+    exit 1
+  fi
 fi
 
 # ---------------------------------------------------------- installation --

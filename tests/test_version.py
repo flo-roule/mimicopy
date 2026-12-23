@@ -253,6 +253,29 @@ class TestInstallation(TestInstaller):
         (self.projet / ".git").write_text("gitdir: /inexistant\n")
         self.assertEqual(self.installer(), N.VERSION + "+inconnu")
 
+    def cargo(self, version):
+        """cargo factice : « compile » un moteur annonçant cette version."""
+        (self.projet / "moteur").mkdir()
+        cargo = self.shims / "cargo"
+        cargo.write_text("#!/bin/sh\nmkdir -p target/release\n"
+                         f"printf '#!/bin/sh\\necho mimicopy-moteur {version}\\n' > target/release/mimicopy-moteur\n"
+                         "chmod +x target/release/mimicopy-moteur\n")
+        cargo.chmod(0o755)
+        (self.projet / "bin" / "mimicopy-moteur").write_text("#!/bin/sh\necho mimicopy-moteur 0.0.1\n")
+
+    def test_moteur_d_une_autre_version_recompile(self):
+        self.cargo(N.VERSION)
+        self.installer()
+        r = subprocess.run([str(self.lib / "mimicopy-moteur"), "--version"], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), f"mimicopy-moteur {N.VERSION}")
+
+    def test_moteur_compile_d_une_autre_version_refuse(self):
+        self.cargo("0.0.2")
+        code, sortie = self._lancer(paquets=REQUIS + OPTIONS)
+        self.assertNotEqual(code, 0, sortie)
+        self.assertIn("0.0.2", sortie)
+        self.assertFalse(self._installe())
+
     def test_version_illisible_refusee(self):
         (self.projet / "app" / "cs_noyau.py").write_text("VERSION = None\n")
         code, sortie = self._lancer(paquets=REQUIS + OPTIONS)

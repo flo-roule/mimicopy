@@ -144,10 +144,10 @@ class TestInstaller(unittest.TestCase):
         shutil.copy2(RACINE / "CHANGELOG.md", self.projet / "CHANGELOG.md")
         # Revue lot 5 : installer.sh installe aussi LICENSE dans $LIB/LICENSE.
         shutil.copy2(RACINE / "LICENSE", self.projet / "LICENSE")
-        # Moteur factice : répond à --version pour éviter toute compilation.
+        # Moteur factice : annonce la version attendue pour éviter toute compilation.
         (self.projet / "bin").mkdir()
         moteur = self.projet / "bin" / "mimicopy-moteur"
-        moteur.write_text("#!/bin/sh\nexit 0\n")
+        moteur.write_text(f"#!/bin/sh\necho mimicopy-moteur {VERSION}\n")
         moteur.chmod(0o755)
         # Shims simulant les paquets et les outils système.
         self.shims = base / "shims"
