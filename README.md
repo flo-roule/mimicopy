@@ -1,4 +1,4 @@
-# Mimicopy 2.2
+# Mimicopy
 
 Mimicopy fait des copies et des déplacements vérifiés par empreinte (BLAKE2b ou SHA-256), avec file d'attente,
 courbe de débit en temps réel, historique et icône dans la barre du haut.
@@ -6,8 +6,8 @@ courbe de débit en temps réel, historique et icône dans la barre du haut.
 ## Installation
 
 ```bash
-tar xzf mimicopy-2.2.tar.gz
-bash mimicopy-2.2/installer.sh
+tar xzf mimicopy-*.tar.gz
+bash mimicopy-*/installer.sh
 ```
 
 Lancez l'installateur avec votre compte, sans sudo. Il affiche les paquets manquants,
@@ -25,11 +25,11 @@ sont repris.
 - **Clic droit dans un espace vide d'un dossier** : « Coller avec Mimicopy » colle
   ce que vous avez copié (Ctrl+C) ou coupé (Ctrl+X) dans Fichiers.
 - **Icône de la barre du haut** : avancement, copies en cours, « Coller les éléments
-  copiés… », historique, préférences, notes de version.
-- **Notes de version** : les évolutions version par version sont consultables dans
+  copiés… », historique, préférences, nouveautés.
+- **Nouveautés** : les évolutions version par version sont consultables dans
   l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
-  le menu de l'icône (« Notes de version ») ou la commande `mimicopy --notes-version`.
-  La version installée y est mise en évidence.
+  le menu de l'icône (« Nouveautés ») ou la commande `mimicopy --nouveautes`.
+  La version installée y est mise en évidence. Aucun accès à Internet n'est nécessaire.
 - **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier` ;
   `--simulation` pour un dry-run, voir la section dédiée ci-dessous).
 
@@ -160,7 +160,7 @@ ses fichiers : la revérification passe par l'historique.
     destination attendent (événement `attente_verrou`, annulables).
 - Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
   des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
-- À l'ouverture des fenêtres « Notes de version » et « Licence », tout le texte apparaît
+- À l'ouverture des fenêtres « Nouveautés » et « Licence », tout le texte apparaît
   surligné (sélection du début à la fin) : comportement GTK 4 des labels sélectionnables,
   reproduit à l'identique avec une application témoin minimale — il n'est pas propre à
   Mimicopy (défaut UI 2, documenté sans correction).

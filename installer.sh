@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installe Mimicopy 2.2 dans votre compte :
+# Installe Mimicopy dans votre compte :
 #   - le moteur de copie (Rust) et l'application (Python, GTK 4) ;
 #   - l'icône de la barre du haut, lancée à l'ouverture de session ;
 #   - les actions du clic droit dans Fichiers (Nautilus).
@@ -190,7 +190,7 @@ if [[ "$OPTION" == "--desinstaller" ]]; then
   rm -f -- "$EXT/mimicopy_nautilus.py" "$APPS/$DESKTOP_ID.desktop"
   for t in "${TAILLES[@]}"; do rm -f -- "$HICOLOR/${t}x${t}/apps/mimicopy.png"; done
   rm -f -- "$AUTOSTART/mimicopy-icone.desktop"
-  rm -f -- "$LIB/cs_app.py" "$LIB/cs_noyau.py" "$LIB/cs_icone.py" "$LIB/mimicopy-moteur" "$LIB/mimicopy-logo.png" "$LIB/versions.md" "$LIB/LICENSE"
+  rm -f -- "$LIB/cs_app.py" "$LIB/cs_noyau.py" "$LIB/cs_icone.py" "$LIB/mimicopy-moteur" "$LIB/mimicopy-logo.png" "$LIB/CHANGELOG.md" "$LIB/versions.md" "$LIB/version" "$LIB/LICENSE"
   rm -rf -- "$LIB/__pycache__"
   rmdir -- "$LIB" 2>/dev/null || true
   retirer_anciennes
@@ -208,6 +208,29 @@ else
   verifier_dependances
 fi
 echo
+
+# --------------------------------------------------------------- version --
+# Numéro de cs_noyau.py, suivi du commit quand le dépôt n'est pas exactement une
+# version publiée (tag vX.Y.Z). Une archive sans dépôt git n'a que le numéro.
+version_a_installer() {
+  local v commit
+  v="$(sed -n 's/^VERSION = "\([0-9.]*\)"$/\1/p' "$ICI/app/cs_noyau.py")"
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  if [[ -e "$ICI/.git" ]]; then
+    if commit="$(git -C "$ICI" rev-parse --short=7 HEAD 2>/dev/null)"; then
+      if ! git -C "$ICI" diff --quiet HEAD -- 2>/dev/null; then
+        v="$v+$commit.modifie"
+      elif ! git -C "$ICI" tag --points-at HEAD | grep -qxF "v$v"; then
+        v="$v+$commit"
+      fi
+    else
+      v="$v+inconnu"
+    fi
+  fi
+  printf '%s' "$v"
+}
+VERSION="$(version_a_installer)" \
+  || { echo "ERREUR : version illisible dans app/cs_noyau.py, installation interrompue." >&2; exit 1; }
 
 # ---------------------------------------------------------------- moteur --
 MOTEUR="$ICI/bin/mimicopy-moteur"
@@ -227,7 +250,9 @@ retirer_anciennes
 install -m 755 "$MOTEUR" "$LIB/mimicopy-moteur"
 install -m 644 "$ICI/app/cs_noyau.py" "$ICI/app/cs_app.py" "$ICI/app/cs_icone.py" "$LIB/"
 install -m 644 "$ICI/data/mimicopy-logo.png" "$LIB/mimicopy-logo.png"
-install -m 644 "$ICI/docs/versions.md" "$LIB/versions.md"
+install -m 644 "$ICI/CHANGELOG.md" "$LIB/CHANGELOG.md"
+rm -f -- "$LIB/versions.md"  # nom du changelog jusqu'à la 2.2
+printf '%s\n' "$VERSION" > "$LIB/version"
 install -m 644 "$ICI/LICENSE" "$LIB/LICENSE"
 for t in "${TAILLES[@]}"; do
   mkdir -p "$HICOLOR/${t}x${t}/apps"
@@ -299,7 +324,7 @@ if (( ICONE_AUTO )) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
   nohup "$BIN/mimicopy-icone" >/dev/null 2>&1 &
 fi
 
-echo "Mimicopy 2.2 est installée."
+echo "Mimicopy $VERSION est installée."
 if [[ -n "$MENU" ]]; then
   echo "• Clic droit sur des fichiers : « Copie sécurisée vers », « Déplacement sécurisé vers »,"
   echo "  « Vérifier l'intégrité » ; clic droit dans un dossier : « Coller avec Mimicopy »."

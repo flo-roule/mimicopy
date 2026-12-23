@@ -10,10 +10,10 @@ retour, et un changelog lisible par l'utilisateur dans l'application.
 
 ### 1. Version unique (2.2.0)
 
-- [ ] `.publication.toml` déclare `app/cs_noyau.py`, `moteur/Cargo.toml` et
+- [x] `.publication.toml` déclare `app/cs_noyau.py`, `moteur/Cargo.toml` et
       `moteur/Cargo.lock` ; `publier.py controler` affiche 2.2.0.
-- [ ] Un écart entre deux emplacements fait échouer `controler`.
-- [ ] `installer.sh` lit la version dans `cs_noyau.py` ; ni lui ni le README ne
+- [x] Un écart entre deux emplacements fait échouer `controler`.
+- [x] `installer.sh` lit la version dans `cs_noyau.py` ; ni lui ni le README ne
       répètent le numéro courant.
 
 ### 2. Version visible
@@ -31,16 +31,16 @@ retour, et un changelog lisible par l'utilisateur dans l'application.
 
 ### 3. Nouveautés
 
-- [ ] `CHANGELOG.md` remplace `docs/versions.md`, est installé à côté de
+- [x] `CHANGELOG.md` remplace `docs/versions.md`, est installé à côté de
       l'application et retiré à la désinstallation ; l'ancien `versions.md` est
       retiré à la mise à jour.
-- [ ] Rubriques et dates lisibles, version installée signalée, message si le
+- [x] Rubriques et dates lisibles, version installée signalée, message si le
       fichier manque ; aucun accès réseau.
-- [ ] `--nouveautes` ouvre l'écran ; `--notes-version` marche toujours.
+- [x] `--nouveautes` ouvre l'écran ; `--notes-version` marche toujours.
 
 ### 4. Contrôles
 
-- [ ] `tools/publier.py` : copie du script du skill, à l'identique.
+- [x] `tools/publier.py` : copie du script du skill, à l'identique.
 - [ ] `tools/check.sh` : `controler` toujours bloquant ; `message` bloquant sur
       une PR testée par Testos, sinon « -- ignoré : ».
 

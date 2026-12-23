@@ -4,7 +4,8 @@
   mimicopy copier   [--vers DOSSIER] [--miroir] [--simulation] FICHIER...
   mimicopy deplacer [--vers DOSSIER] [--simulation] FICHIER...
   mimicopy verifier CHEMIN...
-  mimicopy --file | --historique | --preferences | --coller | --a-propos | --notes-version
+  mimicopy --file | --historique | --preferences | --coller | --a-propos
+  mimicopy --nouveautes | --version
 
 Une seule instance tourne : les lancements suivants lui transmettent leur
 demande, qui rejoint la file d'attente (les opérations s'enchaînent).
@@ -1370,17 +1371,17 @@ class FenetrePreferences(Gtk.ApplicationWindow):
                 pass
 
 
-# ------------------------------------------------------- notes de version --
+# ------------------------------------------------------------- nouveautés --
 
 class FenetreNotesVersion(Gtk.ApplicationWindow):
     """Évolutions version par version, de la plus récente à la plus ancienne,
     avec la version installée mise en évidence. Le contenu vient de
-    docs/versions.md (installé à côté de cs_app.py, lu par cs_noyau) ; s'il
+    CHANGELOG.md (installé à côté de cs_app.py, lu par cs_noyau) ; s'il
     est absent ou illisible, un message sobre est affiché. Aucune couleur en
     dur : les classes CSS existantes suivent le thème clair/sombre."""
 
     def __init__(self, app):
-        super().__init__(application=app, title="Notes de version — Mimicopy")
+        super().__init__(application=app, title="Nouveautés — Mimicopy")
         self.set_default_size(580, 640)
         sw = Gtk.ScrolledWindow()
         self.set_child(sw)
@@ -1388,8 +1389,8 @@ class FenetreNotesVersion(Gtk.ApplicationWindow):
         sw.set_child(b)
         notes = N.charger_notes_version()
         if not notes:
-            b.append(lbl("Les notes de version sont indisponibles : le fichier "
-                         "versions.md est absent ou illisible.", "dim-label", wrap=True))
+            b.append(lbl("Les nouveautés sont indisponibles : le fichier "
+                         "CHANGELOG.md est absent ou illisible.", "dim-label", wrap=True))
         for n in notes:
             section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             if n["courante"]:
@@ -1402,8 +1403,11 @@ class FenetreNotesVersion(Gtk.ApplicationWindow):
                 badge.set_valign(Gtk.Align.CENTER)
                 tete.append(badge)
             section.append(tete)
-            if n["contenu"]:
-                section.append(lbl(n["contenu"], wrap=True, selectable=True))
+            for rubrique, texte in n["rubriques"]:
+                if rubrique:
+                    section.append(lbl(rubrique, "caption-heading"))
+                if texte:
+                    section.append(lbl(texte, wrap=True, selectable=True))
             b.append(section)
         # Clavier : Échap ferme la fenêtre (les labels sélectionnables se
         # parcourent au Tab et le défilement se fait aux flèches).
@@ -1533,7 +1537,7 @@ class Application(Gtk.Application):
         if args[0] == "--a-propos":
             self.afficher_a_propos()
             return 0
-        if args[0] == "--notes-version":
+        if args[0] in ("--nouveautes", "--notes-version"):  # second : ancien nom
             self.afficher_notes_version()
             return 0
         if args[0] == "--coller":
