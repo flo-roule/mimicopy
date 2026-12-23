@@ -30,6 +30,12 @@ sont repris.
   l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
   le menu de l'icône (« Nouveautés ») ou la commande `mimicopy --nouveautes`.
   La version installée y est mise en évidence. Aucun accès à Internet n'est nécessaire.
+- **Version** : « À propos », le détail d'une opération dans l'historique, l'export CSV
+  et `mimicopy --version`. Un suffixe précise une installation faite entre deux
+  versions : `+468b6a8` (commit), `.modifie` (fichiers changés localement),
+  `+sources` (lancement sans installation), `+inconnu` (dépôt ou fichier illisible).
+  Une archive sans dépôt git n'a que le numéro : elle ne se distingue pas d'une
+  version publiée.
 - **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier` ;
   `--simulation` pour un dry-run, voir la section dédiée ci-dessous).
 

@@ -97,6 +97,35 @@ def moteur():
     return shutil.which("mimicopy-moteur") or local
 
 
+def version_affichee(chemin=None):
+    """Version à montrer : « 2.2.0 » publiée, « 2.2.0+468b6a8 » entre deux versions.
+
+    Lue dans le fichier « version » écrit par installer.sh. Sans ce fichier,
+    l'application est lancée depuis les sources (« +sources ») ; s'il est
+    illisible ou ne correspond pas à VERSION : « +inconnu ».
+    """
+    try:
+        with open(chemin or os.path.join(DOSSIER_LIB, "version"), encoding="utf-8") as f:
+            texte = f.read().strip()
+    except FileNotFoundError:
+        return VERSION + "+sources"
+    except (OSError, UnicodeError):
+        return VERSION + "+inconnu"
+    if re.fullmatch(re.escape(VERSION) + r"(\+[0-9a-z]+(\.modifie)?)?", texte):
+        return texte
+    return VERSION + "+inconnu"
+
+
+def version_moteur():
+    """Numéro annoncé par le moteur, ou None s'il est absent ou en échec."""
+    try:
+        r = subprocess.run([moteur(), "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    mots = r.stdout.split()
+    return mots[-1] if r.returncode == 0 and mots else None
+
+
 # ----------------------------------------------------------------- réglages --
 
 def _valeur_valide(cle, v):
@@ -417,10 +446,12 @@ def exporter_csv(hist, chemin):
     import csv
     with open(chemin, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["source", "destination", "taille", "empreinte source", "empreinte copie", "état", "message"])
+        w.writerow(["source", "destination", "taille", "empreinte source", "empreinte copie", "état", "message",
+                    "version de Mimicopy"])
         for x in hist.get("fichiers", []):
             w.writerow([x["src"], x["dst"], x["taille"], x.get("h_src") or "", x.get("h_dst") or "",
-                        ETATS_FICHIER.get(x["etat"], x["etat"]), x.get("message", "")])
+                        ETATS_FICHIER.get(x["etat"], x["etat"]), x.get("message", ""),
+                        hist.get("application") or ""])
 
 
 def titre_operation(d):
@@ -850,7 +881,10 @@ class Tache:
         self.debut = time.time()
         try:
             self.proc = subprocess.Popen(self.arguments(cfg), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, text=True, bufsize=1)
+                                         stderr=subprocess.PIPE, text=True, bufsize=1,
+                                         # Notée dans l'historique. Variable et non option : un moteur
+                                         # plus ancien refuserait une option inconnue.
+                                         env={**os.environ, "MIMICOPY_APPLICATION": version_affichee()})
         except OSError as e:
             self._evenement({"t": "erreur", "message": f"Impossible de lancer le moteur : {e}"})
             return

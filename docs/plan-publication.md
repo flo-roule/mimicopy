@@ -18,16 +18,16 @@ retour, et un changelog lisible par l'utilisateur dans l'application.
 
 ### 2. Version visible
 
-- [ ] Commit étiqueté `vX.Y.Z` sans modification : `2.2.0`. Sinon
+- [x] Commit étiqueté `vX.Y.Z` sans modification : `2.2.0`. Sinon
       `2.2.0+468b6a8`, suivi de `.modifie` si des fichiers suivis ont changé.
-- [ ] Lancement depuis les sources : `2.2.0+sources`. Archive sans dépôt git :
+- [x] Lancement depuis les sources : `2.2.0+sources`. Archive sans dépôt git :
       version seule. Commit illisible : `2.2.0+inconnu`.
-- [ ] « À propos » affiche cette version, sélectionnable.
-- [ ] `mimicopy --version` répond sans écran ni instance ouverte et donne aussi la
+- [x] « À propos » affiche cette version, sélectionnable.
+- [x] `mimicopy --version` répond sans écran ni instance ouverte et donne aussi la
       version du moteur.
-- [ ] Historique : champ `application` ; le champ `version` (format) reste à 1 ;
+- [x] Historique : champ `application` ; le champ `version` (format) reste à 1 ;
       un ancien historique reste lisible.
-- [ ] Export CSV : colonne « version de Mimicopy » ajoutée à la fin.
+- [x] Export CSV : colonne « version de Mimicopy » ajoutée à la fin.
 
 ### 3. Nouveautés
 

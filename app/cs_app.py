@@ -1148,6 +1148,8 @@ class FenetreHistorique(Gtk.ApplicationWindow):
             lignes.append("Vers : " + h.get("dest", ""))
         lignes.append("Sources : " + ", ".join(h.get("sources", [])[:5]) + (" …" if len(h.get("sources", [])) > 5 else ""))
         lignes.append(", ".join(f"{v} {k.replace('_', ' ')}" for k, v in c.items() if v and k != "octets"))
+        if h.get("application"):
+            lignes.append(f"Mimicopy {h['application']}")
         lignes += ["• " + r for r in h.get("remarques", [])[:8]]
         self.l_resume.set_label("\n".join(lignes))
         verif = h.get("type") == "verification"
@@ -1463,7 +1465,7 @@ class FenetreAPropos(Gtk.ApplicationWindow):
         texte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                         valign=Gtk.Align.CENTER)
         texte.append(lbl("Mimicopy", "cs-titre"))
-        texte.append(lbl(f"Version {N.VERSION}", "dim-label"))
+        texte.append(lbl(f"Version {N.version_affichee()}", "dim-label", selectable=True))
         tete.append(texte)
         b.append(tete)
         b.append(lbl("Copies et déplacements vérifiés par empreinte : file d'attente, "
@@ -1689,6 +1691,11 @@ class Application(Gtk.Application):
 
 
 def main():
+    # Avant toute fenêtre : ni écran, ni instance déjà ouverte (qui pourrait
+    # être d'une autre version).
+    if sys.argv[1:] == ["--version"]:
+        print(f"Mimicopy {N.version_affichee()} (moteur {N.version_moteur() or 'introuvable'})")
+        return 0
     # Lot 3.1 : reprise des réglages 2.0 au démarrage, plus à l'import de
     # cs_noyau (effet de bord sur le vrai HOME, signalé par les revues).
     N.migrer()
