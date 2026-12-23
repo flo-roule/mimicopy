@@ -57,6 +57,7 @@ CSS = """
 .cs-titre { font-size: 1.25em; font-weight: 700; }
 .cs-pct { font-size: 2.2em; font-weight: 300; font-feature-settings: "tnum"; }
 .cs-valeur { font-feature-settings: "tnum"; }
+.cs-stats > flowboxchild { padding: 0; }
 /* Arbitrage utilisateur (contre-revue R3) — classes sémantiques :
    couleurs NOMMÉES natives Adwaita (@error_color / @success_color /
    @warning_color, définies par libadwaita en oklab relatif au fond —
@@ -462,14 +463,12 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
                  ("donnees", "Données"), ("fichiers", "Fichiers"), ("debit", "Débit"),
                  ("temps", "Temps"), ("erreurs", "Erreurs"), ("reseau", "Réseau"),
                  ("attente", "Attente"), ("verrou", "Verrou")]
-        # Les valeurs courtes vont dans un Adw.WrapBox : par deux quand la
-        # largeur le permet, une par ligne sinon (360 px), sans ellipse.
-        courtes = Adw.WrapBox()
-        courtes.set_child_spacing(16)
-        courtes.set_line_spacing(6)
-        # Sans cette borne, la colonne demande la place de toutes les valeurs sur
-        # une ligne et le format paysage perd ses deux colonnes.
-        courtes.set_natural_line_length(288)
+        # Les valeurs courtes vont dans un Gtk.FlowBox : deux colonnes égales
+        # quand la largeur le permet, une par ligne sinon (360 px), sans ellipse.
+        courtes = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                              min_children_per_line=1, max_children_per_line=2,
+                              column_spacing=16, row_spacing=6)
+        courtes.add_css_class("cs-stats")
         largeur_noms = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         self.cellules = {}
         rangee = 0
@@ -490,8 +489,10 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
                 cellule = Gtk.Box(spacing=16, hexpand=True)
                 cellule.append(n)
                 cellule.append(v)
-                courtes.append(cellule)
-                self.cellules[cle] = cellule
+                enfant = Gtk.FlowBoxChild(focusable=False)
+                enfant.set_child(cellule)
+                courtes.append(enfant)
+                self.cellules[cle] = enfant
             self.valeurs[cle] = v
             self.lignes[cle] = (n, v)
 
