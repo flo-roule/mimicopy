@@ -169,6 +169,8 @@ def _bloc(source, nom_classe):
 class FausseTache:
     """Tâche factice enregistrant les appels du contrat moteur."""
 
+    simulation = False
+
     def __init__(self, etat="en_cours", mode="copier"):
         self.appels = []
         self.etat = etat

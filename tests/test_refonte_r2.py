@@ -410,7 +410,7 @@ class TestChoixConceptionR2(unittest.TestCase):
     def test_coller_routage_inchange(self):
         bloc = _bloc(self.source, "FenetreColler")
         self.assertIn("N.chemins_depuis_presse_papiers(texte)", bloc)
-        self.assertIn("self.app.ajouter(N.Tache(mode, self.chemins, dest))", bloc)
+        self.assertIn("self.app.ajouter(N.Tache(mode, self.chemins, dest, options))", bloc)
         self.assertIn("choisir_dossier(self, \"Coller vers…\", self.lancer)", bloc)
 
 
