@@ -200,7 +200,7 @@ distribué dans les tarballs de release (`bin/mimicopy-moteur`, non versionné d
 git) se compare de la même façon : `sha256sum bin/mimicopy-moteur`.
 
 L'installateur compile le moteur avec cette même commande si le binaire fourni ne
-fonctionne pas sur votre système.
+fonctionne pas sur votre système ou n'a pas le numéro de version de l'application.
 
 ## Développement
 
@@ -221,8 +221,8 @@ Les pull requests sont testées automatiquement sur la machine de développement
 [Testos](https://github.com/boudicourt/testos), qui poste le résultat sur la PR.
 
 **Version et changelog.** La description d'une PR `feat`, `fix` ou `perf` contient une ou
-plusieurs lignes `Changelog: phrase pour l'utilisateur` (ou `Changelog: aucun`), chacune
-sur une seule ligne. `python3 tools/publier.py preparer` en tire la prochaine version et
+plusieurs lignes `Changelog: phrase pour l'utilisateur` (ou `Changelog: aucun`), suivies
+d'une ligne vide. `Changelog(fix): …` range une phrase dans une autre rubrique que le titre. `python3 tools/publier.py preparer` en tire la prochaine version et
 la section de `CHANGELOG.md`, sur une branche dédiée. Les emplacements de la version sont
 déclarés dans `.publication.toml`. Tant que le tag `v2.2.0` n'existe pas, la première
 publication demande `preparer --depuis 468b6a8`.
