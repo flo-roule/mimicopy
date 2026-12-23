@@ -1019,6 +1019,41 @@ class TestBroadwayR3(unittest.TestCase):
             fen.destroy()
             self._iterer(150)
 
+    def test_une_seule_barre_de_titre(self):
+        """Sans set_titlebar, GTK ajoute sa propre barre au-dessus de la nôtre."""
+        _app, fen, _tache = self._principale_presentée(960)
+        try:
+            barres, pile = [], [fen]
+            while pile:
+                w = pile.pop()
+                if isinstance(w, (Adw.HeaderBar, Gtk.HeaderBar)):
+                    barres.append(w)
+                else:
+                    pile += list(_enfants(w))
+            self.assertEqual(len(barres), 1, barres)
+        finally:
+            fen.destroy()
+            self._iterer(150)
+
+    def test_statistiques_entieres_a_360(self):
+        _app, fen, _tache = self._principale_presentée(360)
+        try:
+            fen.rafraichir = lambda: True
+            GLib.source_remove(fen._source_rafraichir)
+            fen._source_rafraichir = GLib.timeout_add(60000, lambda: False)
+            for cle, texte in (("donnees", "118,4 Go vérifiés sur 250,0 Go"),
+                               ("fichiers", "1204 copiés, 1198 vérifiés sur 5310"),
+                               ("debit", "112,5 Mo/s   (moyenne 98,2 Mo/s)"),
+                               ("temps", "1 h 12 min écoulées, reste 45 min")):
+                fen.ligne(cle, texte)
+            self._iterer(300)
+            self.assertLessEqual(fen.get_width(), 360)
+            for cle in ("donnees", "fichiers", "debit", "temps"):
+                self.assertFalse(fen.valeurs[cle].get_layout().is_ellipsized(), cle)
+        finally:
+            fen.destroy()
+            self._iterer(150)
+
     def test_etat_vide_presenté(self):
         _app, fen, _tache = self._principale_presentée(960, avec_tache=False)
         try:
