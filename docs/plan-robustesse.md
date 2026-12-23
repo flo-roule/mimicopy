@@ -72,8 +72,8 @@ Limites restantes :
   restauration n'est pas automatique.
 - Le contrôle des métadonnées source précède `remove_file` sans verrouiller les writers
   externes ; la course entre ce contrôle et la suppression n'est pas éliminée.
-- Le `metadata().ok()?` de `analyser` peut encore confondre une course de fichier avec un
-  fichier déjà traité ; ce fail-open et le code de retour des remarques restent au lot 2.
+- Corrigé le 23/12/2026 : un fichier de destination devenu illisible pendant `analyser`
+  finit en échec, ou est recopié s'il reste un essai (`moteur/tests/reprise.rs`).
 - `--liste --conflit demander` est encore converti en `ignorer`, la question ne portant
   que sur les éléments top-level ; ce comportement sera tranché au lot 2.
 

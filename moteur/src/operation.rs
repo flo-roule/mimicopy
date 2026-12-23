@@ -1286,12 +1286,21 @@ impl Ctx {
     ) -> Option<Result<String, String>> {
         let e = self.etat;
         let tmp = temporaire(dst);
-        let (candidat, est_tmp) = match fs::metadata(dst) {
-            Ok(m) if m.is_file() => (dst.to_path_buf(), false),
-            _ if fs::metadata(&tmp).map(|m| m.is_file()).unwrap_or(false) => (tmp.clone(), true),
+        // Les métadonnées de la découverte servent à toute l'analyse : si le
+        // fichier devient illisible ensuite, sa lecture échoue et le dit.
+        let (candidat, est_tmp, mc) = match (fs::metadata(dst), fs::metadata(&tmp)) {
+            (Ok(m), _) if m.is_file() => (dst.to_path_buf(), false, m),
+            (_, Ok(m)) if m.is_file() => (tmp.clone(), true, m),
             _ => return Some(self.copier(slot, src, dst, taille)),
         };
-        let mc = fs::metadata(&candidat).ok()?;
+        // Test uniquement (version de débogage) : le fichier présent disparaît
+        // juste après sa découverte.
+        #[cfg(debug_assertions)]
+        if let Ok(nom) = std::env::var("CS_TEST_DISPARITION") {
+            if !self.cfg.simulation && candidat.file_name().is_some_and(|n| n == nom.as_str()) {
+                let _ = fs::remove_file(&candidat);
+            }
+        }
         let lc = mc.len();
         self.occuper(slot, src, taille + lc);
         let marquer = |etat: &'static str, msg: String, h: Option<String>| {
