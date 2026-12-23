@@ -15,6 +15,10 @@ from pathlib import Path
 
 TYPES = "feat|fix|perf|docs|refactor|test|chore|build|ci|style|revert"
 TITRE = re.compile(rf"^(?P<type>{TYPES})(\([^)]*\))?(?P<rupture>!)?: (?P<sujet>.+)$")
+REVERT = re.compile(r'^Revert "(?P<sujet>.+)"')  # titre écrit par git et GitHub
+PHRASE = re.compile(r"^Changelog(?:\((?P<type>[^)]*)\))?:(?P<texte>.*)$")
+# Fin d'une phrase repliée : ligne vide, puce, titre, séparateur ou mention finale (Co-authored-by: …).
+FIN_PHRASE = re.compile(r"^(\s*$|[*-]\s|-{3}|#+\s|BREAKING CHANGE:|[A-Z]\w*(-\w+)+: )")
 AVEC_PHRASE = {"feat", "fix", "perf", "revert"}
 RUBRIQUES = ("Important", "Nouveautés", "Corrections", "Améliorations")
 ENTETE = "# Nouveautés\n\n<!-- Généré par publier.py : ne pas modifier à la main. -->\n"
@@ -31,16 +35,39 @@ def git(*a):
     return r.stdout
 
 
+def lire_phrases(message, genre):
+    """Couples (type, phrase). GitHub replie les longues lignes à la fusion : on les recolle."""
+    phrases, ouverte = [], False
+    for ligne in message.splitlines():
+        m = PHRASE.match(ligne)
+        if m:
+            if m["type"] is not None and m["type"] not in AVEC_PHRASE:
+                raise Refus(f"Type inconnu : Changelog({m['type']}), attendu {', '.join(sorted(AVEC_PHRASE))}.")
+            phrases.append([m["type"] or genre, m["texte"].strip()])
+            ouverte = phrases[-1][1].lower() != "aucun"
+        elif ouverte and not FIN_PHRASE.match(ligne):
+            phrases[-1][1] = f"{phrases[-1][1]} {ligne.strip()}".strip()
+        else:
+            ouverte = False
+    return [(t, p) for t, p in phrases if p]
+
+
 def lire_message(message):
-    titre = message.strip().split("\n")[0]
+    titre = message.strip().splitlines()[0] if message.strip() else ""
     m = TITRE.match(titre)
-    if not m:
+    if not m and not REVERT.match(titre):
         raise Refus(f"Titre hors format « type: sujet » : {titre}")
-    phrases = [p.strip() for p in re.findall(r"^Changelog:(.*)$", message, re.M) if p.strip()]
-    rupture = bool(m["rupture"]) or "BREAKING CHANGE:" in message
-    if not phrases and (rupture or m["type"] in AVEC_PHRASE):
+    genre = m["type"] if m else "revert"
+    phrases = lire_phrases(message, genre)
+    rupture = bool(m and m["rupture"]) or "BREAKING CHANGE:" in message
+    if not phrases and (rupture or genre in AVEC_PHRASE):
         raise Refus(f"Ligne « Changelog: … » absente : {titre}")
-    return m["type"], rupture, [p for p in phrases if p.lower() != "aucun"], titre
+    return genre, rupture, [(t, p) for t, p in phrases if p.lower() != "aucun"], titre
+
+
+def rubrique(genre, rupture):
+    return ("Important" if rupture else "Nouveautés" if genre == "feat"
+            else "Corrections" if genre in ("fix", "revert") else "Améliorations")
 
 
 def versions():
@@ -64,7 +91,7 @@ def versions():
 def preparer(depuis):
     if git("branch", "--show-current").strip() in ("main", "master", ""):
         raise Refus("Préparer la publication sur une branche dédiée.")
-    if git("status", "--porcelain").strip():
+    if git("status", "--porcelain", "--untracked-files=no").strip():
         raise Refus("La copie de travail a des modifications non committées.")
     fichiers = versions()
     actuelle = fichiers[0][2][1]
@@ -82,11 +109,11 @@ def preparer(depuis):
         except Refus as e:
             erreurs.append(str(e))
             continue
-        if genre in AVEC_PHRASE or rupture:
-            niveau = max(niveau, 3 if rupture else 2 if genre == "feat" else 1)
-        rubrique = ("Important" if rupture else "Nouveautés" if genre == "feat"
-                    else "Corrections" if genre in ("fix", "revert") else "Améliorations")
-        entrees[rubrique] += phrases
+        for g in [genre, *(t for t, _ in phrases)]:
+            if g in AVEC_PHRASE or rupture:
+                niveau = max(niveau, 3 if rupture else 2 if g == "feat" else 1)
+        for g, phrase in phrases:
+            entrees[rubrique(g, rupture)].append(phrase)
     if erreurs:
         raise Refus("\n".join(erreurs))
     if not niveau or not any(entrees.values()):
@@ -101,8 +128,12 @@ def preparer(depuis):
     ancien = journal.read_text(encoding="utf-8") if journal.exists() else ENTETE
     tete, separateur, reste = ancien.partition("\n## ")
     texte = tete.rstrip() + "\n\n" + section + ("\n## " + reste if separateur else "")
-    for chemin, contenu, m in fichiers:
-        chemin.write_text(contenu[:m.start(1)] + nouvelle + contenu[m.end(1):], encoding="utf-8")
+    contenus = {chemin: contenu for chemin, contenu, _ in fichiers}
+    # De la fin vers le début : les positions restent justes si un fichier porte plusieurs versions.
+    for chemin, _, m in sorted(fichiers, key=lambda f: f[2].start(1), reverse=True):
+        contenus[chemin] = contenus[chemin][:m.start(1)] + nouvelle + contenus[chemin][m.end(1):]
+    for chemin, contenu in contenus.items():
+        chemin.write_text(contenu, encoding="utf-8")
     journal.write_text(texte, encoding="utf-8")
     print(nouvelle)
 
