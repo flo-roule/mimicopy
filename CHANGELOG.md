@@ -3,6 +3,20 @@
 <!-- Lu par l'application (écran « Nouveautés »). Les nouvelles sections sont
      générées par tools/publier.py : ne pas les modifier à la main. -->
 
+## 2.3.0 (2026-12-23)
+
+### Nouveautés
+
+- Une simulation montre ce qu'une copie, un déplacement ou un miroir ferait, sans rien modifier.
+- L'écran « Nouveautés » présente les changements de chaque version par rubrique, avec leur date.
+- La version de Mimicopy s'affiche dans « À propos », dans l'historique et dans l'export, avec un repère précis entre deux versions.
+- L'état de chaque sauvegarde retrouvée se lit dès l'ouverture de la fenêtre de restauration.
+- Une commande incorrecte dans le terminal est signalée comme une erreur.
+
+### Corrections
+
+- L'installation n'utilise plus un ancien moteur de copie resté dans le dossier.
+
 ## 2.2.0 (2026-12-21)
 
 ### Nouveautés

@@ -224,5 +224,5 @@ Les pull requests sont testées automatiquement sur la machine de développement
 plusieurs lignes `Changelog: phrase pour l'utilisateur` (ou `Changelog: aucun`), suivies
 d'une ligne vide. `Changelog(fix): …` range une phrase dans une autre rubrique que le titre. `python3 tools/publier.py preparer` en tire la prochaine version et
 la section de `CHANGELOG.md`, sur une branche dédiée. Les emplacements de la version sont
-déclarés dans `.publication.toml`. Tant que le tag `v2.2.0` n'existe pas, la première
-publication demande `preparer --depuis 468b6a8`.
+déclarés dans `.publication.toml`. Après la fusion de la PR de publication, le tag
+`vX.Y.Z` posé sur `main` marque la version publiée et sert de point de départ à la suivante.
