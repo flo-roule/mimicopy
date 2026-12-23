@@ -104,6 +104,14 @@ pub struct Config {
     pub attendu: Option<PathBuf>,
     pub attente_max: u64,
     pub tampon: usize,
+    /// Mode --simulation (lot D1, docs/plan-dry-run.md) : aucune écriture
+    /// persistante hors fichiers de verrou ; les opérations qui auraient été
+    /// faites sont émises en événements « action » ; le code de retour est
+    /// identique au mode réel pour tout échec détectable sans écrire (une
+    /// simulation suppose que les écritures réussiraient — permissions en
+    /// écriture, disque plein, stockage défaillant non détectés). Refusé
+    /// avec verifier (main.rs, code 64).
+    pub simulation: bool,
 }
 
 /// Contexte figé d'une opération, partagé par les fils d'exécution.
@@ -118,6 +126,17 @@ pub struct Ctx {
     destinations: Mutex<HashSet<PathBuf>>,
     sauvegardes: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
     prochain_sauvegarde: AtomicU64,
+    /// Registre des écritures SIMULÉES (lot D1) : destination → empreinte
+    /// que le fichier contiendrait en mode réel. Consulté par relire() pour
+    /// que la phase de vérification aboutisse comme en réel (CA3) sans rien
+    /// écrire. Vide hors simulation.
+    simule_empreintes: Mutex<HashMap<PathBuf, String>>,
+    /// Destinations issues d'un renommage (politique « renommer », lot D1) :
+    /// l'action émise est « renommer » plutôt que « copier ».
+    simule_renomes: Mutex<HashSet<PathBuf>>,
+    /// Sources qui seraient supprimées (déplacement, lot D1) : sert à mirorer
+    /// le contrôle « dossier vide » du nettoyage réel sans rien supprimer.
+    simule_supprimes: Mutex<HashSet<PathBuf>>,
 }
 
 fn code_algo(a: Algo) -> u8 {
@@ -257,6 +276,83 @@ fn cle_chemin(p: &Path) -> PathBuf {
     absolu
 }
 
+// ------------------------------------------------------- mode simulation --
+//
+// Lot D1 (dry-run) : en --simulation, aucune écriture persistante hors
+// fichiers de verrou. Chaque acte d'écriture du mode réel est soit supprimé,
+// soit miroité par un contrôle en LECTURE qui reproduit les erreurs
+// détectables sans écrire (mêmes messages, donc mêmes codes de retour — CA3).
+// Limites assumées et documentées : une simulation ne peut pas détecter les
+// échecs qui ne se manifestent qu'à l'écriture (permissions sur un
+// sous-dossier, disque plein, stockage défaillant) ; elle suppose que les
+// écritures réussiraient. Les errno ci-dessous sont les valeurs Linux
+// (le projet cible Ubuntu/Nautilus, comme verrou.rs et transitoire()).
+
+/// ENOTDIR (20) : un composant du chemin n'est pas un dossier.
+const ENOTDIR: i32 = 20;
+/// EEXIST (17) : le chemin existe déjà (erreur de create_dir_all sur un
+/// fichier existant).
+const EEXIST: i32 = 17;
+
+/// Miroir en lecture de la résolution de chemin par le noyau : remonte les
+/// ancêtres de `cible` jusqu'au premier existant. Renvoie l'erreur que le
+/// mode réel rencontrerait à l'ouverture ou à la création (ancêtre non
+/// dossier → ENOTDIR, ancêtre illisible → erreur système) ; None si le
+/// chemin est resolvable. Un ancêtre absent sera créé par le mode réel
+/// (create_dir_all en amont) : tenu pour créable — limite documentée, les
+/// permissions ne sont pas testables sans écrire.
+fn ancetre_bloquant(cible: &Path) -> Option<io::Error> {
+    let mut courant = cible.parent();
+    while let Some(ancetre) = courant {
+        match fs::symlink_metadata(ancetre) {
+            Ok(m) => {
+                return if m.is_dir() {
+                    None
+                } else {
+                    Some(io::Error::from_raw_os_error(ENOTDIR))
+                };
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => courant = ancetre.parent(),
+            // ENOTDIR entre autres : un ancêtre plus haut n'est pas un dossier.
+            Err(e) => return Some(e),
+        }
+    }
+    None
+}
+
+/// Miroir en lecture de `fs::create_dir_all` pour le mode simulation :
+/// reproduit les échecs détectables sans écrire (chemin existant non
+/// dossier → EEXIST comme create_dir_all, ancêtre non dossier → ENOTDIR) ;
+/// un dossier absent sous un ancêtre dossier est tenu pour créable (limite
+/// documentée : permissions non testables sans écriture).
+fn creation_dossier_simulee(chemin: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(chemin) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(io::Error::from_raw_os_error(EEXIST)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match ancetre_bloquant(chemin) {
+            Some(e) => Err(e),
+            None => Ok(()),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// Corrompt une empreinte simulée (hooks de test CS_TEST_CORROMPRE /
+/// CS_TEST_TOUJOURS en mode simulation) : le mode réel abîme le fichier
+/// écrit, la simulation abîme l'empreinte du registre pour que la
+/// vérification détecte la « corruption » exactement comme en réel (CA3).
+#[cfg(debug_assertions)]
+fn corrompre_empreinte_simulee(empreinte: &mut String) {
+    if empreinte.is_empty() {
+        return;
+    }
+    if empreinte.starts_with('a') {
+        empreinte.replace_range(..1, "b");
+    } else {
+        empreinte.replace_range(..1, "a");
+    }
+}
+
 /// Réservation des destinations de premier niveau : détection des doublons
 /// dans l'opération et calcul des noms libres pour les éléments à renommer.
 ///
@@ -315,6 +411,11 @@ fn reserver_premier_niveau(
             !el.dossier && !el.lien,
             &ctx.destinations,
         );
+        if cfg.simulation {
+            // Lot D1 : la copie aboutira à ce nom renommé — l'action émise
+            // sera « renommer » (CA2).
+            ctx.simule_renomes.lock().unwrap().insert(el.dst.clone());
+        }
     }
     Ok(())
 }
@@ -799,6 +900,17 @@ impl Ctx {
             ));
         }
         let sauvegarde = self.chemin_sauvegarde(dst);
+        if self.cfg.simulation {
+            // Lot D1 : AUCUN acte (ni rename ni hard_link) — la sauvegarde
+            // .mimicopy-backup-* n'est pas créée. Tous les contrôles
+            // ci-dessus (destination absente, dossier, métadonnées) sont
+            // identiques au réel : les mêmes erreurs sont renvoyées. On
+            // enregistre seulement ce que le réel aurait fait, pour que
+            // restaurer_sauvegarde/finaliser_sauvegardes suivent le même
+            // déroulé logique.
+            sauvegardes.insert(dst.to_path_buf(), Some(sauvegarde));
+            return Ok(());
+        }
         if direct {
             // En écriture directe, un lien physique pointerait vers l'inode tronqué.
             fs::rename(dst, &sauvegarde)?;
@@ -815,6 +927,13 @@ impl Ctx {
         let Some(sauvegarde) = sauvegarde else {
             return;
         };
+        if self.cfg.simulation {
+            // Lot D1 : rien n'a été écrit ni sauvegardé, il n'y a rien à
+            // restaurer — on oublie simplement l'entrée (même déroulé
+            // logique que le réel, aucun acte).
+            self.sauvegardes.lock().unwrap().remove(dst);
+            return;
+        }
         match sauvegarde {
             Some(sauvegarde) => {
                 let _ = fs::remove_file(dst);
@@ -871,6 +990,12 @@ impl Ctx {
             );
             if succes {
                 if let Some(sauvegarde) = sauvegarde {
+                    if self.cfg.simulation {
+                        // Lot D1 : la sauvegarde n'a jamais été créée, rien
+                        // à supprimer — on oublie l'entrée.
+                        self.sauvegardes.lock().unwrap().remove(&dst);
+                        continue;
+                    }
                     match fs::remove_file(&sauvegarde) {
                         Ok(_) => {
                             self.sauvegardes.lock().unwrap().remove(&dst);
@@ -890,6 +1015,105 @@ impl Ctx {
         }
     }
 
+    /// Émet l'événement « action » d'une opération qui aurait été faite en
+    /// mode réel (lot D1, --simulation uniquement). Garde-fou d'exécution :
+    /// hors simulation la fonction ne fait RIEN — le flux JSON du mode réel
+    /// (parsé par l'application) ne peut donc jamais être pollué par un
+    /// événement « action », même si un site d'appel oubliait sa garde.
+    /// Champs : « action » (copier, supprimer-source, renommer,
+    /// supprimer-miroir, restaurer-backup, supprimer-backup), « source » et
+    /// « destination » (null si sans objet), « empreinte » le cas échéant.
+    fn emettre_action(
+        &self,
+        action: &str,
+        source: Option<&Path>,
+        destination: Option<&Path>,
+        empreinte: Option<&str>,
+    ) {
+        if !self.cfg.simulation {
+            return;
+        }
+        let src = source.map(|p| p.to_string_lossy().into_owned());
+        let dst = destination.map(|p| p.to_string_lossy().into_owned());
+        let h = empreinte.map(str::to_string);
+        self.etat.emettre(
+            Obj::new()
+                .s("t", "action")
+                .s("action", action)
+                .opt_s("source", &src)
+                .opt_s("destination", &dst)
+                .opt_s("empreinte", &h)
+                .fin(),
+        );
+    }
+
+    /// Type d'action émis pour une copie simulée aboutissant à `dst` :
+    /// « renommer » si la destination est issue de la politique de conflit
+    /// « renommer », « copier » sinon (lot D1, CA2).
+    fn action_copie_simulee(&self, dst: &Path) -> &'static str {
+        if self.simule_renomes.lock().unwrap().contains(dst) {
+            "renommer"
+        } else {
+            "copier"
+        }
+    }
+
+    /// Mode --simulation : miroir en lecture de `copier` — mêmes contrôles,
+    /// mêmes erreurs, mêmes messages, AUCUNE écriture. L'empreinte est
+    /// calculée sur la source (ce que la copie contiendrait), enregistrée
+    /// dans le registre simulé pour que la phase de vérification aboutisse
+    /// comme en réel (CA3), et l'événement « action » est émis (CA2).
+    fn copier_simule(
+        &self,
+        slot: usize,
+        src: &Path,
+        dst: &Path,
+        compte: &mut u64,
+    ) -> Result<String, Erreur> {
+        // Mêmes premières étapes que le réel : ouverture et métadonnées de
+        // la source (mêmes erreurs si absente ou illisible).
+        let mut entree = File::open(src)?;
+        entree.metadata()?;
+        if self.direct {
+            // Même ordre que le réel : la sauvegarde est préparée AVANT
+            // l'écriture (contrôles identiques, aucun acte — voir
+            // preparer_remplacement).
+            self.preparer_remplacement(dst, true)?;
+        }
+        // Miroir de l'échec d'ouverture de la cible : le réel échouerait ici,
+        // avant toute lecture (ancêtre non dossier, ancêtre illisible).
+        let cible = if self.direct {
+            dst.to_path_buf()
+        } else {
+            temporaire(dst)
+        };
+        if let Some(e) = ancetre_bloquant(&cible) {
+            return Err(Erreur::Io(e));
+        }
+        // Lecture complète de la source, empreinte au passage : les
+        // compteurs, la pause, la limite de débit et les erreurs de lecture
+        // se comportent comme en réel.
+        let mut h = self.algo().nouveau();
+        self.lire_dans(&mut entree, slot, false, compte, |b| {
+            h.maj(b);
+            Ok(())
+        })?;
+        if !self.direct {
+            // Même ordre que le réel : la sauvegarde est préparée APRÈS
+            // l'écriture (contrôles identiques, aucun acte).
+            self.preparer_remplacement(dst, false)?;
+        }
+        let hex = h.hex();
+        // « Installation » simulée : registre + événement action, aucun acte.
+        self.simule_empreintes
+            .lock()
+            .unwrap()
+            .insert(dst.to_path_buf(), hex.clone());
+        let action = self.action_copie_simulee(dst);
+        self.emettre_action(action, Some(src), Some(dst), Some(&hex));
+        Ok(hex)
+    }
+
     /// Copie un fichier en calculant l'empreinte de la source au passage.
     pub fn copier(
         &self,
@@ -902,6 +1126,16 @@ impl Ctx {
         let r = self.avec_reprise(&[src, dst], || {
             self.etat.emplacements[slot].fait.store(0, Relaxed);
             let mut compte = 0u64;
+            if self.cfg.simulation {
+                // Lot D1 : miroir en lecture, aucune écriture (voir
+                // copier_simule). Les compteurs d'octets sont défaits en
+                // cas d'erreur, comme dans le chemin réel ci-dessous.
+                let r = self.copier_simule(slot, src, dst, &mut compte);
+                if r.is_err() {
+                    self.etat.copie_faits.fetch_sub(compte, Relaxed);
+                }
+                return r;
+            }
             let cible = if self.direct {
                 dst.to_path_buf()
             } else {
@@ -965,6 +1199,15 @@ impl Ctx {
 
     /// Relit un fichier et renvoie son empreinte.
     pub fn relire(&self, slot: usize, p: &Path, taille: u64) -> Result<String, String> {
+        if self.cfg.simulation {
+            // Lot D1 : si le fichier a été « écrit » par cette opération, sa
+            // content simulé est dans le registre (la vérification aboutit
+            // comme en réel, CA3) ; sinon on lit le fichier réel, inchangé
+            // par la simulation.
+            if let Some(h) = self.simule_empreintes.lock().unwrap().get(p) {
+                return Ok(h.clone());
+            }
+        }
         self.occuper(slot, p, taille);
         let r = self.avec_reprise(&[p], || {
             self.etat.emplacements[slot].fait.store(0, Relaxed);
@@ -991,6 +1234,13 @@ impl Ctx {
     }
 
     fn synchroniser(&self) {
+        // Lot D1 : en simulation rien n'a été écrit, il n'y a rien à
+        // synchroniser — et l'invariant « zéro effet de bord » est ainsi
+        // total (syncfs purgerait les pages sales de tout le système de
+        // fichiers, y compris celles d'autres processus).
+        if self.cfg.simulation {
+            return;
+        }
         if !self.direct {
             let e = self.etat;
             let ancienne = *e.phase.lock().unwrap();
@@ -1106,16 +1356,27 @@ impl Ctx {
         match resultat {
             // Identique : rien à copier, la comparaison vaut vérification.
             Some((h, _)) if lc == taille => {
+                let hex = h.0.hex();
                 if est_tmp {
                     if let Err(x) = self.preparer_remplacement(dst, false) {
                         return Some(Err(message_io(&x)));
                     }
-                    if fs::rename(&tmp, dst).is_err() {
+                    if self.cfg.simulation {
+                        // Lot D1 : le temporaire préexistant serait installé
+                        // sous le nom final (rename) — AUCUN acte ; on
+                        // enregistre l'empreinte pour la vérification et on
+                        // émet l'action (CA2).
+                        self.simule_empreintes
+                            .lock()
+                            .unwrap()
+                            .insert(dst.to_path_buf(), hex.clone());
+                        let action = self.action_copie_simulee(dst);
+                        self.emettre_action(action, Some(src), Some(dst), Some(&hex));
+                    } else if fs::rename(&tmp, dst).is_err() {
                         self.restaurer_sauvegarde(dst);
                         return Some(self.copier(slot, src, dst, taille));
                     }
                 }
-                let hex = h.0.hex();
                 marquer(
                     "verifie",
                     "déjà identique : rien à recopier".into(),
@@ -1142,7 +1403,12 @@ impl Ctx {
             }
             // Reste d'une copie interrompue qui ne correspond pas : on le jette.
             None if est_tmp => {
-                let _ = fs::remove_file(&tmp);
+                // Lot D1 : en simulation le temporaire n'est PAS supprimé
+                // (aucun acte) ; ce nettoyage interne n'émet pas d'événement
+                // « action » (types prévus par le plan, documenté au rapport).
+                if !self.cfg.simulation {
+                    let _ = fs::remove_file(&tmp);
+                }
                 Some(self.copier(slot, src, dst, taille))
             }
             // Un autre fichier qui porte le même nom : politique choisie.
@@ -1162,6 +1428,11 @@ impl Ctx {
                             true,
                             &self.destinations,
                         );
+                        if self.cfg.simulation {
+                            // Lot D1 : la copie aboutira à un nom renommé —
+                            // l'action émise sera « renommer » (CA2).
+                            self.simule_renomes.lock().unwrap().insert(nouveau.clone());
+                        }
                         {
                             let mut v = e.fichiers.lock().unwrap();
                             v[i].dst = nouveau.clone();
@@ -1213,6 +1484,28 @@ impl Ctx {
             let mut entree = File::open(src)?;
             let meta = entree.metadata()?;
             entree.seek(SeekFrom::Start(deja))?;
+            if self.cfg.simulation {
+                // Lot D1 : reprise simulée — on continue l'empreinte sur la
+                // fin de la source SANS rien écrire (pas d'append, pas de
+                // rename) ; le fichier « repris » est enregistré dans le
+                // registre pour la vérification (CA3) et l'action est émise.
+                self.lire_dans(&mut entree, slot, false, &mut compte, |b| {
+                    h.maj(b);
+                    Ok(())
+                })?;
+                if est_tmp {
+                    // Contrôles identiques au réel, aucun acte.
+                    self.preparer_remplacement(dst, false)?;
+                }
+                let hex = h.hex();
+                self.simule_empreintes
+                    .lock()
+                    .unwrap()
+                    .insert(dst.to_path_buf(), hex.clone());
+                let action = self.action_copie_simulee(dst);
+                self.emettre_action(action, Some(src), Some(dst), Some(&hex));
+                return Ok(hex);
+            }
             let mut sortie = OpenOptions::new().append(true).open(partiel)?;
             self.lire_dans(&mut entree, slot, false, &mut compte, |b| {
                 h.maj(b);
@@ -1337,6 +1630,11 @@ impl Ctx {
                         true,
                         &self.destinations,
                     );
+                    if self.cfg.simulation {
+                        // Lot D1 : la copie aboutira à ce nom renommé —
+                        // l'action émise sera « renommer » (CA2).
+                        self.simule_renomes.lock().unwrap().insert(dst.clone());
+                    }
                     // nom_libre_partage a déjà réservé le nouveau nom : ne pas
                     // réserver une seconde fois dans le bloc ci-dessous.
                     deja_reserve = true;
@@ -1396,6 +1694,10 @@ impl Ctx {
                         true,
                         &self.destinations,
                     );
+                    if self.cfg.simulation {
+                        // Lot D1 : action « renommer » pour cette destination.
+                        self.simule_renomes.lock().unwrap().insert(dst.clone());
+                    }
                     e.remarque(format!(
                         "Destination déjà planifiée : copie renommée en {}",
                         dst.display()
@@ -1445,7 +1747,14 @@ impl Ctx {
         if e.annule() {
             return;
         }
-        if let Err(x) = fs::create_dir_all(dst) {
+        // Lot D1 : en simulation, miroir en lecture de create_dir_all (mêmes
+        // erreurs détectables sans écrire, aucun dossier créé).
+        let creation = if self.cfg.simulation {
+            creation_dossier_simulee(dst)
+        } else {
+            fs::create_dir_all(dst)
+        };
+        if let Err(x) = creation {
             e.erreur_planification(format!(
                 "Impossible de créer le dossier {} : {}",
                 dst.display(),
@@ -1712,7 +2021,8 @@ fn scanner_backups_orphelins(etat: &Etat, dest: &Path) -> Vec<BackupOrphelin> {
 /// (destination absente), `n_presentes` = supprimables (destination fichier
 /// régulier) ; les entrées protégées (destination non fichier) ne comptent
 /// dans aucun des deux. Champs par entrée : `absente`, `supprimable`.
-fn traiter_backups_orphelins(etat: &Etat, backups: &[BackupOrphelin]) {
+fn traiter_backups_orphelins(ctx: &Ctx, backups: &[BackupOrphelin]) {
+    let etat = ctx.etat;
     const MAX_LISTE: usize = 100;
     let n_absentes = backups.iter().filter(|b| b.dest_absente).count();
     let n_presentes = backups.iter().filter(|b| b.dest_fichier).count();
@@ -1788,6 +2098,40 @@ fn traiter_backups_orphelins(etat: &Etat, backups: &[BackupOrphelin]) {
                 }
                 // Limite résiduelle documentée (revue 10b, M1) : fenêtre de
                 // quelques microsecondes entre ce contrôle et hard_link.
+                if ctx.cfg.simulation {
+                    // Lot D1 (choix 8 du plan) : AUCUN acte — l'action
+                    // « aurait restauré » est émise. Miroir du contrôle
+                    // EEXIST du réel (hard_link refuserait si la destination
+                    // est réapparue pendant la question) : mêmes remarques,
+                    // action émise seulement là où le réel agirait.
+                    match fs::symlink_metadata(&b.destination) {
+                        Ok(_) => {
+                            etat.remarque(format!(
+                                "Backup {} non restauré : sa destination {} existe (jamais d'écrasement) ; backup conservé.",
+                                b.sauvegarde.display(),
+                                b.destination.display()
+                            ));
+                            continue;
+                        }
+                        Err(x) if x.kind() == io::ErrorKind::NotFound => {}
+                        Err(x) => {
+                            etat.remarque(format!(
+                                "Backup {} non restauré vers {} ({}) : backup conservé, opération poursuivie ; il sera re-proposé au run suivant.",
+                                b.sauvegarde.display(),
+                                b.destination.display(),
+                                message_io(&x)
+                            ));
+                            continue;
+                        }
+                    }
+                    ctx.emettre_action(
+                        "restaurer-backup",
+                        Some(&b.sauvegarde),
+                        Some(&b.destination),
+                        None,
+                    );
+                    continue;
+                }
                 // Installation atomique (revue 10, C) : hard_link échoue avec
                 // EEXIST si la destination existe, sans fenêtre de course.
                 match fs::hard_link(&b.sauvegarde, &b.destination) {
@@ -1885,6 +2229,17 @@ fn traiter_backups_orphelins(etat: &Etat, backups: &[BackupOrphelin]) {
                 // Limite résiduelle documentée (revue 10, D) : fenêtre de
                 // quelques microsecondes entre ce contrôle et remove_file,
                 // pour un processus externe hors verrou.
+                if ctx.cfg.simulation {
+                    // Lot D1 (choix 8 du plan) : AUCUN acte — l'action
+                    // « aurait supprimé » est émise, le backup est conservé.
+                    ctx.emettre_action(
+                        "supprimer-backup",
+                        Some(&b.sauvegarde),
+                        Some(&b.destination),
+                        None,
+                    );
+                    continue;
+                }
                 if let Err(x) = fs::remove_file(&b.sauvegarde) {
                     // Précédent du lot 6 (miroir) : l'utilisateur a confirmé la
                     // suppression, son échec n'est pas un refus — erreur
@@ -1915,8 +2270,16 @@ fn traiter_backups_orphelins(etat: &Etat, backups: &[BackupOrphelin]) {
 pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> PathBuf {
     let e = ctx.etat;
     let cfg = &ctx.cfg;
-    let _ = fs::create_dir_all(&cfg.historique);
     let chemin = cfg.historique.join(format!("{}.json", cfg.id));
+    if cfg.simulation {
+        // Lot D1 (invariant central du dry-run) : AUCUNE écriture
+        // d'historique — ni à la fin (fin()), ni périodiquement (fil
+        // rapporteur, résultat « en_cours »), ni create_dir_all. Le chemin
+        // retourné est celui que le mode réel écrirait : le champ
+        // « historique » de l'événement « fin » reste renseigné à l'identique.
+        return chemin;
+    }
+    let _ = fs::create_dir_all(&cfg.historique);
     let fichiers: Vec<String> = e
         .fichiers
         .lock()
@@ -1986,8 +2349,14 @@ pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> Pat
     } else {
         maintenant().to_string()
     };
-    let doc = Obj::new()
-        .n("version", 1)
+    let mut doc = Obj::new();
+    // « version » est celle du format ; « application » celle de Mimicopy,
+    // transmise par cs_noyau.py (absente si le moteur est lancé seul).
+    doc = doc.n("version", 1);
+    if let Ok(application) = std::env::var("MIMICOPY_APPLICATION") {
+        doc = doc.s("application", &application);
+    }
+    let doc = doc
         .s("id", &cfg.id)
         .s("type", type_op)
         .n("debut", e.debut_epoch)
@@ -2057,7 +2426,12 @@ fn travail_copie(ctx: &'static Ctx, slot: usize, i: usize) {
         )
     };
     if let Some(parent) = dst.parent() {
-        let _ = fs::create_dir_all(parent);
+        // Lot D1 : en simulation aucun dossier n'est créé ; les échecs
+        // détectables sans écrire sont miroités dans copier_simule
+        // (ancetre_bloquant), comme le réel qui échouerait à l'ouverture.
+        if !ctx.cfg.simulation {
+            let _ = fs::create_dir_all(parent);
+        }
     }
     let r = if analyse {
         match ctx.analyser(slot, i, &src, &dst, taille) {
@@ -2457,6 +2831,9 @@ pub fn executer(cfg: Config) -> i32 {
         destinations,
         sauvegardes: Mutex::new(HashMap::new()),
         prochain_sauvegarde: AtomicU64::new(0),
+        simule_empreintes: Mutex::new(HashMap::new()),
+        simule_renomes: Mutex::new(HashSet::new()),
+        simule_supprimes: Mutex::new(HashSet::new()),
         cfg,
     }));
     let cfg = &ctx.cfg;
@@ -2501,7 +2878,7 @@ pub fn executer(cfg: Config) -> i32 {
     if _verrou_destination.is_some() {
         let backups = scanner_backups_orphelins(etat, &dest);
         if !backups.is_empty() {
-            traiter_backups_orphelins(etat, &backups);
+            traiter_backups_orphelins(ctx, &backups);
             // Seule la commande globale « annuler » peut interrompre l'opération
             // ici (drapeau posé par le fil stdin) ; la question « backups », elle,
             // ne l'annule jamais.
@@ -2524,26 +2901,52 @@ pub fn executer(cfg: Config) -> i32 {
         let dev_dest = fs::metadata(&dest).map(|m| m.dev()).ok();
         elements.retain(|el| {
             let meme = fs::symlink_metadata(&el.src).map(|m| m.dev()).ok() == dev_dest;
-            if meme
-                && fs::symlink_metadata(&el.dst).is_err()
-                && fs::rename(&el.src, &el.dst).is_ok()
-            {
-                let taille = fs::symlink_metadata(&el.dst)
-                    .map(|m| if m.is_file() { m.len() } else { 0 })
-                    .unwrap_or(0);
-                let i = etat.ajouter_fichier(Fichier {
-                    src: el.src.clone(),
-                    dst: el.dst.clone(),
-                    taille,
-                    source: None,
-                    h_src: None,
-                    h_dst: None,
-                    etat: "deplace_direct",
-                    analyse: false,
-                    message: "même disque : déplacé sans copie".into(),
-                });
-                etat.evenement_fichier(i);
-                return false;
+            if meme && fs::symlink_metadata(&el.dst).is_err() {
+                if ctx.cfg.simulation {
+                    // Lot D1 : renommage direct SIMULÉ — aucun acte. Les
+                    // contrôles en lecture (même disque, destination
+                    // absente) sont identiques au réel ; le rename est tenu
+                    // pour réussissable (limite documentée : un échec
+                    // d'écriture n'est pas détectable sans écrire). L'action
+                    // « renommer » est émise et la source tenue pour
+                    // supprimée (miroir du nettoyage de dossiers sources).
+                    let taille = fs::symlink_metadata(&el.src)
+                        .map(|m| if m.is_file() { m.len() } else { 0 })
+                        .unwrap_or(0);
+                    let i = etat.ajouter_fichier(Fichier {
+                        src: el.src.clone(),
+                        dst: el.dst.clone(),
+                        taille,
+                        source: None,
+                        h_src: None,
+                        h_dst: None,
+                        etat: "deplace_direct",
+                        analyse: false,
+                        message: "même disque : déplacé sans copie".into(),
+                    });
+                    etat.evenement_fichier(i);
+                    ctx.emettre_action("renommer", Some(&el.src), Some(&el.dst), None);
+                    ctx.simule_supprimes.lock().unwrap().insert(el.src.clone());
+                    return false;
+                }
+                if fs::rename(&el.src, &el.dst).is_ok() {
+                    let taille = fs::symlink_metadata(&el.dst)
+                        .map(|m| if m.is_file() { m.len() } else { 0 })
+                        .unwrap_or(0);
+                    let i = etat.ajouter_fichier(Fichier {
+                        src: el.src.clone(),
+                        dst: el.dst.clone(),
+                        taille,
+                        source: None,
+                        h_src: None,
+                        h_dst: None,
+                        etat: "deplace_direct",
+                        analyse: false,
+                        message: "même disque : déplacé sans copie".into(),
+                    });
+                    etat.evenement_fichier(i);
+                    return false;
+                }
             }
             true
         });
@@ -2614,9 +3017,33 @@ pub fn executer(cfg: Config) -> i32 {
                 etat.sautes.fetch_add(1, Relaxed);
                 continue;
             }
-            let _ = fs::remove_file(d);
+            // Lot D1 : en simulation l'existant n'est pas supprimé.
+            if !ctx.cfg.simulation {
+                let _ = fs::remove_file(d);
+            }
         }
-        match fs::read_link(s).and_then(|cible| std::os::unix::fs::symlink(cible, d)) {
+        // Lecture du lien commune aux deux modes (mêmes erreurs, même
+        // message) ; seule la CRÉATION du lien est conditionnée.
+        let cible = match fs::read_link(s) {
+            Ok(cible) => cible,
+            Err(x) => {
+                etat.erreur_planification(format!(
+                    "Lien non copié {} : {}",
+                    s.display(),
+                    message_io(&x)
+                ));
+                continue;
+            }
+        };
+        if ctx.cfg.simulation {
+            // Lot D1 : création du lien simulée — aucun acte, action émise,
+            // lien tenu pour fait (le nettoyage « deplacer » émettra alors
+            // « supprimer-source » comme en réel).
+            liens_faits.push(s.clone());
+            ctx.emettre_action("copier", Some(s), Some(d), None);
+            continue;
+        }
+        match std::os::unix::fs::symlink(cible, d) {
             Ok(_) => liens_faits.push(s.clone()),
             Err(x) => etat.erreur_planification(format!(
                 "Lien non copié {} : {}",
@@ -2632,17 +3059,33 @@ pub fn executer(cfg: Config) -> i32 {
     if let Ok(nom) = std::env::var("CS_TEST_CORROMPRE") {
         // Test uniquement (version de débogage) : abîme une copie pour
         // vérifier que la vérification et la nouvelle copie fonctionnent.
-        for f in etat.fichiers.lock().unwrap().iter() {
-            if f.dst
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy() == nom)
-            {
-                if let Ok(mut d) = fs::read(&f.dst) {
-                    if let Some(o) = d.first_mut() {
-                        *o ^= 0xff;
-                    }
-                    let _ = fs::write(&f.dst, d);
+        // Lot D1 : en simulation, le fichier n'existe pas (ou est l'ancien) —
+        // c'est l'empreinte du REGISTRE simulé qui est abîmée, pour que la
+        // vérification détecte la « corruption » exactement comme en réel
+        // (CA3). Les destinations sont collectées AVANT toute prise de
+        // verrou du registre (pas de verrous imbriqués).
+        let cibles: Vec<PathBuf> = etat
+            .fichiers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| {
+                f.dst
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() == nom)
+            })
+            .map(|f| f.dst.clone())
+            .collect();
+        for dst in cibles {
+            if ctx.cfg.simulation {
+                if let Some(h) = ctx.simule_empreintes.lock().unwrap().get_mut(&dst) {
+                    corrompre_empreinte_simulee(h);
                 }
+            } else if let Ok(mut d) = fs::read(&dst) {
+                if let Some(o) = d.first_mut() {
+                    *o ^= 0xff;
+                }
+                let _ = fs::write(&dst, d);
             }
         }
     }
@@ -2677,7 +3120,14 @@ pub fn executer(cfg: Config) -> i32 {
             };
             #[cfg(debug_assertions)]
             if std::env::var("CS_TEST_TOUJOURS").is_ok() {
-                if let Ok(mut d) = fs::read(&dst) {
+                // Lot D1 : en simulation, c'est l'empreinte du REGISTRE qui
+                // est abîmée (rien n'est écrit sur le disque) — même effet
+                // sur la vérification qu'en réel (CA3).
+                if ctx.cfg.simulation {
+                    if let Some(h) = ctx.simule_empreintes.lock().unwrap().get_mut(&dst) {
+                        corrompre_empreinte_simulee(h);
+                    }
+                } else if let Ok(mut d) = fs::read(&dst) {
                     if let Some(o) = d.first_mut() {
                         *o ^= 0xff;
                     }
@@ -2698,7 +3148,11 @@ pub fn executer(cfg: Config) -> i32 {
                 }
             }
         }
-        if !reussi && copie_installee && fs::symlink_metadata(&dst).is_ok() {
+        // Lot D1 : en simulation rien n'a été installé, il n'y a pas de
+        // « copie fautive » à supprimer ou renommer — le bloc est sauté.
+        // Le code de retour reste identique : l'état « echec_verif » est
+        // conservé et compte dans les erreurs (CA3).
+        if !reussi && copie_installee && !ctx.cfg.simulation && fs::symlink_metadata(&dst).is_ok() {
             // La copie fautive ne doit pas passer pour bonne.
             let mut v = etat.fichiers.lock().unwrap();
             if v[i].etat == "echec_verif" {
@@ -2724,7 +3178,10 @@ pub fn executer(cfg: Config) -> i32 {
     }
 
     // --- empreintes enregistrées dans les attributs des fichiers -----------
-    if !ctx.direct {
+    // Lot D1 : en simulation, AUCUN setxattr — il écrirait un attribut sur
+    // des fichiers préexistants (effet de bord interdit) ou échouerait sur
+    // des fichiers jamais créés (fausse remarque).
+    if !ctx.direct && !ctx.cfg.simulation {
         let v = etat.fichiers.lock().unwrap();
         let mut refus = 0;
         let mut essais = 0;
@@ -2756,6 +3213,11 @@ pub fn executer(cfg: Config) -> i32 {
         {
             continue;
         }
+        // Lot D1 : en simulation, aucune écriture de métadonnées (dates,
+        // permissions) sur les dossiers de destination.
+        if ctx.cfg.simulation {
+            continue;
+        }
         if let Ok(m) = fs::metadata(s) {
             if let (Ok(a), Ok(t)) = (m.accessed(), m.modified()) {
                 if let Ok(f) = File::open(d) {
@@ -2781,14 +3243,28 @@ pub fn executer(cfg: Config) -> i32 {
                 return fin(ctx, "annule", &[], rapporteur);
             }
             let suppression = match (&f.source, fs::metadata(&f.src)) {
-                (Some(source), Ok(meta)) if source.identique(&meta) => fs::remove_file(&f.src)
-                    .map_err(|e| {
-                        format!(
-                            "Suppression impossible de {} : {}",
-                            f.src.display(),
-                            message_io(&e)
-                        )
-                    }),
+                (Some(source), Ok(meta)) if source.identique(&meta) => {
+                    if ctx.cfg.simulation {
+                        // Lot D1 (CA7) : la source n'est PAS supprimée —
+                        // l'action « aurait supprimé la source » est émise et
+                        // la source est tenue pour supprimée (miroir du
+                        // contrôle « dossier vide » ci-dessous). Les
+                        // contrôles en lecture (métadonnées identiques) sont
+                        // identiques au réel ; la suppression est tenue pour
+                        // réussissable (limite documentée).
+                        ctx.emettre_action("supprimer-source", Some(&f.src), Some(&f.dst), None);
+                        ctx.simule_supprimes.lock().unwrap().insert(f.src.clone());
+                        Ok(())
+                    } else {
+                        fs::remove_file(&f.src).map_err(|e| {
+                            format!(
+                                "Suppression impossible de {} : {}",
+                                f.src.display(),
+                                message_io(&e)
+                            )
+                        })
+                    }
+                }
                 (Some(_), Ok(_)) => Err(format!(
                     "Source modifiée pendant l'opération, original conservé : {}",
                     f.src.display()
@@ -2814,10 +3290,35 @@ pub fn executer(cfg: Config) -> i32 {
             }
         }
         for s in liens_faits {
-            let _ = fs::remove_file(s);
+            if ctx.cfg.simulation {
+                // Lot D1 : source de lien non supprimée, action émise.
+                ctx.emettre_action("supprimer-source", Some(&s), None, None);
+                ctx.simule_supprimes.lock().unwrap().insert(s.clone());
+            } else {
+                let _ = fs::remove_file(s);
+            }
         }
         for (s, _) in plan.dossiers.iter().rev() {
-            let _ = fs::remove_dir(s); // échoue sans rien faire s'il reste des fichiers
+            if ctx.cfg.simulation {
+                // Lot D1 : le réel ne supprime que les dossiers DEVENUS
+                // vides (remove_dir échoue sinon, silencieusement). Miroir
+                // en lecture : un dossier est « vide » si toutes ses entrées
+                // sont tenues pour supprimées plus haut (fichiers vérifiés,
+                // liens, sous-dossiers déjà traités — ordre bottom-up).
+                let vide = match fs::read_dir(s) {
+                    Ok(entrees) => {
+                        let supprimes = ctx.simule_supprimes.lock().unwrap();
+                        entrees.flatten().all(|e| supprimes.contains(&e.path()))
+                    }
+                    Err(_) => false,
+                };
+                if vide {
+                    ctx.emettre_action("supprimer-source", Some(s), None, None);
+                    ctx.simule_supprimes.lock().unwrap().insert(s.clone());
+                }
+            } else {
+                let _ = fs::remove_dir(s); // échoue sans rien faire s'il reste des fichiers
+            }
         }
     }
 
@@ -2888,6 +3389,17 @@ pub fn executer(cfg: Config) -> i32 {
                     if etat.annule() {
                         return fin(ctx, "annule", &[], rapporteur);
                     }
+                    if ctx.cfg.simulation {
+                        // Lot D1 (CA8) : AUCUNE suppression — l'action
+                        // « aurait supprimé (miroir) » est émise et l'élément
+                        // compté comme supprimé dans le résumé final, comme
+                        // en réel. La suppression est tenue pour réussissable
+                        // (limite documentée : un échec d'écriture n'est pas
+                        // détectable sans écrire).
+                        supprimes.push(p.to_string_lossy().into_owned());
+                        ctx.emettre_action("supprimer-miroir", None, Some(p), None);
+                        continue;
+                    }
                     let r = if fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false) {
                         fs::remove_dir_all(p)
                     } else {
@@ -2927,15 +3439,23 @@ pub fn executer(cfg: Config) -> i32 {
         }
         if !texte.is_empty() {
             let p = dest.join(format!("empreintes-{}.{}", ctx.cfg.id, ctx.cfg.algo.nom()));
-            // Lot 6 : l'échec d'écriture est une erreur explicite (code de
-            // retour non nul) et non une simple remarque — l'utilisateur
-            // croirait disposer d'empreintes qui n'existent pas.
-            if let Err(x) = fs::write(&p, texte) {
-                etat.erreur_planification(format!(
-                    "Le fichier d'empreintes n'a pas pu être écrit ({}) : {}",
-                    p.display(),
-                    message_io(&x)
-                ));
+            if ctx.cfg.simulation {
+                // Lot D1 (arbitrage de revue) : le fichier n'est PAS écrit,
+                // mais l'opération qui aurait été faite est émise (CA2) —
+                // type « ecrire-empreintes », chemin du fichier en
+                // destination.
+                ctx.emettre_action("ecrire-empreintes", None, Some(&p), None);
+            } else {
+                // Lot 6 : l'échec d'écriture est une erreur explicite (code de
+                // retour non nul) et non une simple remarque — l'utilisateur
+                // croirait disposer d'empreintes qui n'existent pas.
+                if let Err(x) = fs::write(&p, texte) {
+                    etat.erreur_planification(format!(
+                        "Le fichier d'empreintes n'a pas pu être écrit ({}) : {}",
+                        p.display(),
+                        message_io(&x)
+                    ));
+                }
             }
         }
     }
@@ -2995,6 +3515,15 @@ fn collecter_miroir(ctx: &Ctx, src: &Path, dst: &Path, out: &mut Vec<PathBuf>) -
 // --------------------------------------------------------- revérification --
 
 fn verifier(cfg: Config) -> i32 {
+    // Lot D1 — défense en profondeur : main.rs refuse déjà
+    // « verifier --simulation » en code 64 (CLI) ; un appel programmatique
+    // direct est refusé ici en erreur fatale plutôt que de laisser tourner
+    // une « simulation » qui écrirait l'historique.
+    if cfg.simulation {
+        return erreur_fatale(
+            "--simulation est refusé avec verifier : la vérification n'écrit rien, la simulation y est sans objet",
+        );
+    }
     // Algorithme et empreinte attendus : fichier fourni, sinon attribut.
     // Une ligne invalide du fichier --attendu est une erreur fatale
     // (auparavant ignorée silencieusement), comme pour --liste.
@@ -3044,6 +3573,9 @@ fn verifier(cfg: Config) -> i32 {
         destinations: Mutex::new(HashSet::new()),
         sauvegardes: Mutex::new(HashMap::new()),
         prochain_sauvegarde: AtomicU64::new(0),
+        simule_empreintes: Mutex::new(HashMap::new()),
+        simule_renomes: Mutex::new(HashSet::new()),
+        simule_supprimes: Mutex::new(HashSet::new()),
         cfg,
     }));
     etat.emettre(

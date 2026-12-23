@@ -258,3 +258,13 @@ README mis à jour.
 - [x] Lot 8 terminé, vérifié et revu à froid.
 - [x] Lot 9 terminé, vérifié et revu à froid.
 - [x] Lot 10 terminé, vérifié, revu à froid et commité.
+- [x] Fix séparé `vibe/fix-printerr` (bug préexistant signalé par la revue du lot D2,
+  tracée dans « Limites restantes » sur la branche du lot D2) : les trois sites
+  `ligne.printerr(...)` de `do_command_line` dans `app/cs_app.py` (commande inconnue,
+  `copier` sans fichiers, `deplacer --miroir`) passent à `ligne.printerr_literal(...)`
+  — `printerr` n'existe pas en PyGObject (seuls `print_literal`/`printerr_literal`
+  sont exposés) : avant, `AttributeError`, traceback et code de retour 0 au lieu du
+  code 2 prévu. Preuves rouge/vert par exécution de copies isolées dans
+  `/tmp` (APP_ID unique, backend broadway GTK4 et bus D-Bus privés, HOME jetable) :
+  sur le code d'origine les 3 chemins sortent en traceback + exit 0 ; après correctif,
+  message clair sur stderr + exit 2. Aucun test existant ne pinçait ces chemins.

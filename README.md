@@ -1,4 +1,4 @@
-# Mimicopy 2.2
+# Mimicopy
 
 Mimicopy fait des copies et des déplacements vérifiés par empreinte (BLAKE2b ou SHA-256), avec file d'attente,
 courbe de débit en temps réel, historique et icône dans la barre du haut.
@@ -6,8 +6,8 @@ courbe de débit en temps réel, historique et icône dans la barre du haut.
 ## Installation
 
 ```bash
-tar xzf mimicopy-2.2.tar.gz
-bash mimicopy-2.2/installer.sh
+tar xzf mimicopy-X.Y.Z.tar.gz   # X.Y.Z : la version téléchargée
+bash mimicopy-X.Y.Z/installer.sh
 ```
 
 Lancez l'installateur avec votre compte, sans sudo. Il affiche les paquets manquants,
@@ -25,15 +25,58 @@ sont repris.
 - **Clic droit dans un espace vide d'un dossier** : « Coller avec Mimicopy » colle
   ce que vous avez copié (Ctrl+C) ou coupé (Ctrl+X) dans Fichiers.
 - **Icône de la barre du haut** : avancement, copies en cours, « Coller les éléments
-  copiés… », historique, préférences, notes de version.
-- **Notes de version** : les évolutions version par version sont consultables dans
+  copiés… », historique, préférences, nouveautés.
+- **Nouveautés** : les évolutions version par version sont consultables dans
   l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
-  le menu de l'icône (« Notes de version ») ou la commande `mimicopy --notes-version`.
-  La version installée y est mise en évidence.
-- **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier`).
+  le menu de l'icône (« Nouveautés ») ou la commande `mimicopy --nouveautes`.
+  La version installée y est mise en évidence. Aucun accès à Internet n'est nécessaire.
+- **Version** : « À propos », le détail d'une opération dans l'historique, l'export CSV
+  et `mimicopy --version`. Un suffixe précise une installation faite entre deux
+  versions : `+468b6a8` (commit), `.modifie` (fichiers changés localement),
+  `+sources` (lancement sans installation), `+inconnu` (dépôt ou fichier illisible).
+  Une archive sans dépôt git n'a que le numéro : elle ne se distingue pas d'une
+  version publiée.
+- **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier` ;
+  `--simulation` pour un dry-run, voir la section dédiée ci-dessous).
 
 Toutes les opérations passent par une **file d'attente** et s'exécutent l'une après
 l'autre. Vous pouvez réordonner ou retirer celles qui attendent, ou suspendre la file.
+
+## Simulation (dry-run)
+
+`--simulation` permet de voir ce qu'une opération **aurait** faite sans rien écrire :
+aucune création, modification ou suppression de fichier (destination, backups
+`.mimicopy-backup-*`, temporaires) — hors fichiers de verrou, créés comme en réel —,
+rien dans l'historique ni dans l'état persistant,
+et la configuration n'est pas modifiée depuis les dialogues.
+
+- **Terminal** : `mimicopy copier --simulation --vers DOSSIER fichiers…`
+  (aussi `deplacer` et `--miroir`). `verifier --simulation` est refusé
+  (code 2 côté application, 64 côté moteur) : la vérification n'écrit déjà rien,
+  la simulation y est sans objet. Côté moteur, `--attendu --simulation` est
+  également refusé (code 64).
+- **Application** : case « Simulation : voir ce qui serait fait, sans rien écrire »
+  dans la fenêtre « Coller avec Mimicopy ». La tâche porte un badge « Simulation »
+  (file d'attente et carte d'opération) et son bilan liste « ce que le mode réel
+  aurait fait ».
+- **Sortie moteur** : en plus du flux JSON habituel, un événement `action` par
+  opération qui aurait été faite (`copier`, `renommer`, `supprimer-source`,
+  `supprimer-miroir`, `restaurer-backup`, `supprimer-backup`, `ecrire-empreintes`),
+  avec les chemins exacts. Ce flux est réservé à la simulation : en mode réel,
+  aucun événement `action` n'est émis.
+- **Questions interactives** (conflits, miroir, backups orphelins) : posées comme
+  en réel, et la simulation suit vos réponses.
+- **Verrou de destination** : pris comme en réel pendant toute la simulation —
+  une vraie opération sur la même destination attend (attente visible et
+  annulable, comme aujourd'hui).
+- **Limites** : le code de retour est identique au mode réel pour tout échec
+  détectable sans écrire ; une simulation suppose que les écritures réussiraient —
+  permissions en écriture, disque plein et stockage défaillant ne sont **pas**
+  détectés (destination en lecture seule : simulation code 0, réel code 1).
+  L'icône de la barre du haut n'affiche pas les simulations (« Aucune copie en
+  cours » pendant une simulation), et la case « Toujours faire ce choix » des
+  dialogues de conflits y est grisée : un choix fait pendant une simulation
+  n'est pas persisté dans la configuration.
 
 ## Ce que fait chaque copie
 
@@ -123,7 +166,7 @@ ses fichiers : la revérification passe par l'historique.
     destination attendent (événement `attente_verrou`, annulables).
 - Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
   des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
-- À l'ouverture des fenêtres « Notes de version » et « Licence », tout le texte apparaît
+- À l'ouverture des fenêtres « Nouveautés » et « Licence », tout le texte apparaît
   surligné (sélection du début à la fin) : comportement GTK 4 des labels sélectionnables,
   reproduit à l'identique avec une application témoin minimale — il n'est pas propre à
   Mimicopy (défaut UI 2, documenté sans correction).
@@ -157,7 +200,7 @@ distribué dans les tarballs de release (`bin/mimicopy-moteur`, non versionné d
 git) se compare de la même façon : `sha256sum bin/mimicopy-moteur`.
 
 L'installateur compile le moteur avec cette même commande si le binaire fourni ne
-fonctionne pas sur votre système.
+fonctionne pas sur votre système ou n'a pas le numéro de version de l'application.
 
 ## Développement
 
@@ -167,7 +210,8 @@ Le pipeline qualité et sécurité se lance d'une commande :
 bash tools/check.sh
 ```
 
-Il enchaîne : compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
+Il enchaîne : concordance des versions et du changelog, message de la PR (avec Testos),
+compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
 (`unittest`), lint Rust (`clippy`) et Python (`ruff`), analyse sécurité Python (`bandit`),
 audit des dépendances Rust (`cargo-audit`), détection de secrets (`gitleaks`), analyse
 statique (`semgrep`, règles du projet dans `.semgrep.yml`) et tests d'intégration du
@@ -175,3 +219,10 @@ binaire compilé.
 
 Les pull requests sont testées automatiquement sur la machine de développement par
 [Testos](https://github.com/boudicourt/testos), qui poste le résultat sur la PR.
+
+**Version et changelog.** La description d'une PR `feat`, `fix` ou `perf` contient une ou
+plusieurs lignes `Changelog: phrase pour l'utilisateur` (ou `Changelog: aucun`), suivies
+d'une ligne vide. `Changelog(fix): …` range une phrase dans une autre rubrique que le titre. `python3 tools/publier.py preparer` en tire la prochaine version et
+la section de `CHANGELOG.md`, sur une branche dédiée. Les emplacements de la version sont
+déclarés dans `.publication.toml`. Après la fusion de la PR de publication, le tag
+`vX.Y.Z` posé sur `main` marque la version publiée et sert de point de départ à la suivante.

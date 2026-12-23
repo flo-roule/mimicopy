@@ -1,5 +1,5 @@
 """Tests unitaires des notes de version (lot 5) : parsing sans GTK de
-docs/versions.md par cs_noyau.analyser_notes_version / charger_notes_version.
+CHANGELOG.md par cs_noyau.analyser_notes_version / charger_notes_version.
 """
 
 import atexit
@@ -71,7 +71,7 @@ class TestAnalyserNotes(unittest.TestCase):
         self.assertEqual([n["courante"] for n in notes], [False, True, False])
 
     def test_version_courante_par_defaut_c_est_VERSION(self):
-        notes = cs_noyau.analyser_notes_version(EXTRAIT)
+        notes = cs_noyau.analyser_notes_version(f"## {cs_noyau.VERSION}\n\nun\n\n## 1.0\n\ndeux\n")
         attendue = tuple(int(x) for x in cs_noyau.VERSION.split("."))
         courantes = [n for n in notes if n["courante"]]
         self.assertEqual(len(courantes), 1)
@@ -117,7 +117,7 @@ class TestChargerNotes(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.chemin = os.path.join(self._tmp.name, "versions.md")
+        self.chemin = os.path.join(self._tmp.name, "CHANGELOG.md")
 
     def ecrire(self, contenu):
         with open(self.chemin, "w", encoding="utf-8") as f:
@@ -146,20 +146,20 @@ class TestChargerNotes(unittest.TestCase):
         notes = cs_noyau.charger_notes_version(self.chemin)
         self.assertEqual([n["version"] for n in notes], [(2, 2), (2, 0), (1, 0)])
 
-    def test_chemin_par_defaut_est_versions_a_cote_du_module(self):
-        self.assertEqual(cs_noyau.VERSIONS,
-                         os.path.join(cs_noyau.DOSSIER_LIB, "versions.md"))
+    def test_chemin_par_defaut_a_cote_du_module(self):
+        self.assertEqual(cs_noyau.CHANGELOG,
+                         os.path.join(cs_noyau.DOSSIER_LIB, "CHANGELOG.md"))
 
 
-class TestVersionsMdDuProjet(unittest.TestCase):
-    """Verrou : le vrai docs/versions.md du dépôt reste exploitable par l'app."""
+class TestChangelogDuProjet(unittest.TestCase):
+    """Verrou : le vrai CHANGELOG.md du dépôt reste exploitable par l'app."""
 
-    def test_docs_versions_md_est_exploitable(self):
-        chemin = os.path.join(os.path.dirname(__file__), "..", "docs", "versions.md")
+    def test_changelog_est_exploitable(self):
+        chemin = os.path.join(os.path.dirname(__file__), "..", "CHANGELOG.md")
         notes = cs_noyau.charger_notes_version(chemin)
         numeros = [n["version"] for n in notes]
         self.assertNotIn(None, numeros)
-        for attendue in ((2, 2), (2, 1), (2, 0), (1, 0)):
+        for attendue in ((2, 2, 0), (2, 1, 0), (2, 0), (1, 0)):
             self.assertIn(attendue, numeros)
         self.assertEqual(numeros, sorted(numeros, reverse=True))
         courantes = [n for n in notes if n["courante"]]
