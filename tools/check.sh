@@ -83,7 +83,9 @@ echo "== Tests d'interface (écran virtuel) =="
 # avant l'ouverture de l'écran, et ces tests seraient sautés.
 if command -v gtk4-broadwayd >/dev/null 2>&1; then
     ecran=$((100 + $$ % 800))
-    en_isolation gtk4-broadwayd --unixsocket "$BAC/runtime/http" ":$ecran" > "$BAC/ecran.log" 2>&1 &
+    # Commande directe, sans en_isolation : $! doit désigner l'écran lui-même,
+    # sinon l'arrêt ne touche qu'un sous-shell et l'écran reste ouvert.
+    HOME="$BAC/home" XDG_RUNTIME_DIR="$BAC/runtime" gtk4-broadwayd --unixsocket "$BAC/runtime/http" ":$ecran" > "$BAC/ecran.log" 2>&1 &
     pid_ecran=$!
     trap 'kill "$pid_ecran" 2>/dev/null; rm -rf "$BAC"' EXIT
     for _ in 1 2 3 4 5 6 7 8 9 10; do
