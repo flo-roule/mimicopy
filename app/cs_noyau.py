@@ -23,9 +23,9 @@ DONNEES = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/
 HISTORIQUE = os.path.join(DONNEES, "historique")
 ETAT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", NOM, "etat.json")
 LOGO = os.path.join(DOSSIER_LIB, "mimicopy-logo.png")
-VERSIONS = os.path.join(DOSSIER_LIB, "versions.md")
+CHANGELOG = os.path.join(DOSSIER_LIB, "CHANGELOG.md")
 LICENCE = os.path.join(DOSSIER_LIB, "LICENSE")
-VERSION = "2.2"
+VERSION = "2.2.0"
 
 
 def migrer():
@@ -95,6 +95,45 @@ def moteur():
     if os.access(local, os.X_OK):
         return local
     return shutil.which("mimicopy-moteur") or local
+
+
+def _lire_version(chemin):
+    """Version à montrer : « 2.2.0 » publiée, « 2.2.0+468b6a8 » entre deux versions.
+
+    Lue dans le fichier « version » écrit par installer.sh. Sans ce fichier,
+    l'application est lancée depuis les sources (« +sources ») ; s'il est
+    illisible ou ne correspond pas à VERSION : « +inconnu ».
+    """
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            texte = f.read().strip()
+    except FileNotFoundError:
+        return VERSION + "+sources"
+    except (OSError, UnicodeError):
+        return VERSION + "+inconnu"
+    if re.fullmatch(re.escape(VERSION) + r"(\+[0-9a-z]+(\.modifie)?)?", texte):
+        return texte
+    return VERSION + "+inconnu"
+
+
+# Lue une seule fois : une mise à jour pendant l'exécution ne doit pas faire
+# annoncer la nouvelle version par l'ancien code.
+_VERSION_INSTALLEE = _lire_version(os.path.join(DOSSIER_LIB, "version"))
+
+
+def version_affichee(chemin=None):
+    """Version de l'application en cours d'exécution (voir _lire_version)."""
+    return _VERSION_INSTALLEE if chemin is None else _lire_version(chemin)
+
+
+def version_moteur():
+    """Numéro annoncé par le moteur, ou None s'il est absent ou en échec."""
+    try:
+        r = subprocess.run([moteur(), "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    mots = r.stdout.split()
+    return mots[-1] if r.returncode == 0 and mots else None
 
 
 # ----------------------------------------------------------------- réglages --
@@ -203,6 +242,8 @@ def fmt_date(t):
 # --------------------------------------------------------- notes de version --
 
 _TITRE_NOTE = re.compile(r"^##\s+(.+?)\s*$")
+_RUBRIQUE_NOTE = re.compile(r"^###\s+(.+?)\s*$")
+_DATE_NOTE = re.compile(r"\((\d{4})-(\d{2})-(\d{2})\)$")
 _NUM_VERSION = re.compile(r"^(\d+(?:\.\d+)*)")
 
 
@@ -212,26 +253,50 @@ def _tuple_version(texte):
     return tuple(int(x) for x in m.group(1).split(".")) if m else None
 
 
+def _sans_zeros(version):
+    """(2, 2, 0) et (2, 2) désignent la même version."""
+    version = list(version or ())
+    while version and version[-1] == 0:
+        version.pop()
+    return version
+
+
+def _rubriques(lignes):
+    """Découpe une section en couples (titre de rubrique ou None, texte)."""
+    blocs = [(None, [])]
+    for ligne in lignes:
+        m = _RUBRIQUE_NOTE.match(ligne)
+        if m:
+            blocs.append((m.group(1), []))
+        else:
+            blocs[-1][1].append("• " + ligne[2:] if ligne.startswith("- ") else ligne)
+    textes = [(titre, "\n".join(l).strip("\n")) for titre, l in blocs]
+    return [(titre, texte) for titre, texte in textes if titre or texte]
+
+
 def analyser_notes_version(texte, version_courante=None):
     """Analyse les notes de version (sous-ensemble markdown sobre, sans GTK).
 
-    Format (documenté dans docs/versions.md) : une section par version,
+    Format (CHANGELOG.md, généré par tools/publier.py) : une section par version,
     introduite par une ligne « ## <titre> » dont le titre commence par le
-    numéro de version (ex. « ## 2.1 » ou « ## 2.2 (en préparation) ») ; le
-    contenu suit en paragraphes et listes à puces (« - » est affiché « • »).
+    numéro de version (ex. « ## 2.2.0 (2026-12-21) », date affichée au
+    format français) ; le contenu suit en paragraphes, listes à puces (« - »
+    est affiché « • ») et rubriques (« ### Corrections »).
     Tout ce qui précède le premier titre de version est ignoré.
 
-    Retourne une liste de dicts {"titre", "version", "contenu", "courante"}
+    Retourne une liste de dicts {"titre", "version", "contenu", "rubriques",
+    "courante"}
     triée de la plus récente à la plus ancienne (tri numérique, pas
     alphabétique : 2.10 avant 2.9). « version » est le tuple d'entiers du
     numéro (None si le titre n'en a pas, ces sections vont en fin de liste) ;
+    « rubriques » découpe le contenu en couples (titre ou None, texte) ;
     « courante » vaut True pour la section dont le numéro égale
     version_courante (VERSION par défaut). Texte vide ou sans titre de
     version : liste vide.
     """
     if version_courante is None:
         version_courante = VERSION
-    courante = _tuple_version(version_courante)
+    courante = _sans_zeros(_tuple_version(version_courante))
     sections = []
     for ligne in (texte or "").splitlines():
         m = _TITRE_NOTE.match(ligne)
@@ -242,12 +307,13 @@ def analyser_notes_version(texte, version_courante=None):
     notes = []
     for s in sections:
         version = _tuple_version(s["titre"])
-        lignes = [("• " + l[2:]) if l.startswith("- ") else l for l in s["lignes"]]
+        rubriques = _rubriques(s["lignes"])
         notes.append({
-            "titre": s["titre"],
+            "titre": _DATE_NOTE.sub(r"(\3/\2/\1)", s["titre"]),
             "version": version,
-            "contenu": "\n".join(lignes).strip("\n"),
-            "courante": version is not None and version == courante,
+            "contenu": "\n\n".join("\n".join(x for x in r if x) for r in rubriques),
+            "rubriques": rubriques,
+            "courante": version is not None and _sans_zeros(version) == courante,
         })
     # Tri stable : à numéro égal, l'ordre du fichier est conservé.
     notes.sort(key=lambda n: n["version"] or (-1,), reverse=True)
@@ -261,7 +327,7 @@ def charger_notes_version(chemin=None):
     vide, sans exception (repli sobre ; l'interface affiche un message).
     """
     if chemin is None:
-        chemin = VERSIONS
+        chemin = CHANGELOG
     try:
         with open(chemin, encoding="utf-8") as f:
             texte = f.read()
@@ -390,10 +456,12 @@ def exporter_csv(hist, chemin):
     import csv
     with open(chemin, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["source", "destination", "taille", "empreinte source", "empreinte copie", "état", "message"])
+        w.writerow(["source", "destination", "taille", "empreinte source", "empreinte copie", "état", "message",
+                    "version de Mimicopy"])
         for x in hist.get("fichiers", []):
             w.writerow([x["src"], x["dst"], x["taille"], x.get("h_src") or "", x.get("h_dst") or "",
-                        ETATS_FICHIER.get(x["etat"], x["etat"]), x.get("message", "")])
+                        ETATS_FICHIER.get(x["etat"], x["etat"]), x.get("message", ""),
+                        hist.get("application") or ""])
 
 
 def titre_operation(d):
@@ -823,7 +891,10 @@ class Tache:
         self.debut = time.time()
         try:
             self.proc = subprocess.Popen(self.arguments(cfg), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, text=True, bufsize=1)
+                                         stderr=subprocess.PIPE, text=True, bufsize=1,
+                                         # Notée dans l'historique. Variable et non option : un moteur
+                                         # plus ancien refuserait une option inconnue.
+                                         env={**os.environ, "MIMICOPY_APPLICATION": version_affichee()})
         except OSError as e:
             self._evenement({"t": "erreur", "message": f"Impossible de lancer le moteur : {e}"})
             return

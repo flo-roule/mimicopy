@@ -10,6 +10,7 @@ tout terminal (setsid) pour emprunter la branche « pas de terminal ».
 
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -20,6 +21,7 @@ import unittest
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
+VERSION = re.search(r'^VERSION = "(.+)"$', (RACINE / "app" / "cs_noyau.py").read_text(), re.M)[1]
 
 REQUIS = ["python3-gi", "gir1.2-gtk-4.0"]
 OPTIONS = [
@@ -138,9 +140,8 @@ class TestInstaller(unittest.TestCase):
                 self.projet / dossier,
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-        # Lot 5 : installer.sh installe docs/versions.md dans $LIB/versions.md.
-        (self.projet / "docs").mkdir()
-        shutil.copy2(RACINE / "docs" / "versions.md", self.projet / "docs" / "versions.md")
+        # installer.sh installe CHANGELOG.md dans $LIB/CHANGELOG.md.
+        shutil.copy2(RACINE / "CHANGELOG.md", self.projet / "CHANGELOG.md")
         # Revue lot 5 : installer.sh installe aussi LICENSE dans $LIB/LICENSE.
         shutil.copy2(RACINE / "LICENSE", self.projet / "LICENSE")
         # Moteur factice : répond à --version pour éviter toute compilation.
@@ -214,7 +215,7 @@ class TestInstaller(unittest.TestCase):
         code, sortie = self._lancer(paquets=REQUIS + OPTIONS)
         self.assertEqual(code, 0, sortie)
         self.assertIn("Toutes les dépendances sont déjà installées.", sortie)
-        self.assertIn("Mimicopy 2.2 est installée.", sortie)
+        self.assertIn(f"Mimicopy {VERSION} est installée.", sortie)
         self.assertTrue(self._installe())
 
     def test_refus_rien_avec_requis_manquants(self):
@@ -223,7 +224,7 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("ERREUR", sortie)
         for paquet in REQUIS:
             self.assertIn(paquet, sortie)
-        self.assertNotIn("Mimicopy 2.2 est installée.", sortie)
+        self.assertNotIn(f"Mimicopy {VERSION} est installée.", sortie)
         self.assertFalse(self._installe())
 
     def test_indispensables_seulement_echec_installation(self):
@@ -258,7 +259,7 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("icône de la barre du haut", sortie)
         self.assertIn("clic droit", sortie)
         self.assertIn("partages réseau", sortie)
-        self.assertIn("Mimicopy 2.2 est installée.", sortie)
+        self.assertIn(f"Mimicopy {VERSION} est installée.", sortie)
         self.assertTrue(self._installe())
         etat = self.etat.read_text()
         for paquet in REQUIS:
@@ -271,7 +272,7 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("icône de la barre du haut", sortie)
         self.assertIn("clic droit", sortie)
         self.assertIn("partages réseau", sortie)
-        self.assertIn("Mimicopy 2.2 est installée.", sortie)
+        self.assertIn(f"Mimicopy {VERSION} est installée.", sortie)
         self.assertTrue(self._installe())
 
     def test_sans_dependances_gtk4_absent(self):
@@ -281,15 +282,15 @@ class TestInstaller(unittest.TestCase):
         self.assertFalse(self._installe())
 
     def test_notes_de_version_installees_puis_retirees(self):
-        """Lot 5 : docs/versions.md est installé dans $LIB/versions.md (lu par
-        cs_noyau.VERSIONS, à côté de cs_app.py) et retiré à la désinstallation."""
+        """CHANGELOG.md est installé dans $LIB (lu par cs_noyau.CHANGELOG, à
+        côté de cs_app.py) et retiré à la désinstallation."""
         code, sortie = self._lancer(paquets=REQUIS + OPTIONS)
         self.assertEqual(code, 0, sortie)
         lib = self.home / ".local" / "lib" / "mimicopy"
-        self.assertTrue((lib / "versions.md").is_file())
+        self.assertTrue((lib / "CHANGELOG.md").is_file())
         code, sortie = self._lancer("--desinstaller", paquets=REQUIS + OPTIONS)
         self.assertEqual(code, 0, sortie)
-        self.assertFalse((lib / "versions.md").exists())
+        self.assertFalse((lib / "CHANGELOG.md").exists())
 
     def test_licence_installee_puis_retiree(self):
         """Revue lot 5 : le texte complet de la licence (LICENSE de la racine,

@@ -2349,8 +2349,14 @@ pub fn ecrire_historique(ctx: &Ctx, resultat: &str, supprimes: &[String]) -> Pat
     } else {
         maintenant().to_string()
     };
-    let doc = Obj::new()
-        .n("version", 1)
+    let mut doc = Obj::new();
+    // « version » est celle du format ; « application » celle de Mimicopy,
+    // transmise par cs_noyau.py (absente si le moteur est lancé seul).
+    doc = doc.n("version", 1);
+    if let Ok(application) = std::env::var("MIMICOPY_APPLICATION") {
+        doc = doc.s("application", &application);
+    }
+    let doc = doc
         .s("id", &cfg.id)
         .s("type", type_op)
         .n("debut", e.debut_epoch)

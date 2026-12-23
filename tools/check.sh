@@ -48,6 +48,25 @@ chemins_home_reel() {
 chemins_home_reel > "$BAC/home-avant.txt"
 # ---------------------------------------------------------------------------
 
+echo "== Version et changelog =="
+python3 tools/publier.py controler
+
+echo "== Message de la PR =="
+# Titre et description de la PR : ils deviennent le message du commit de fusion
+# (squash), d'où publier.py tire le changelog. Testos fournit TESTOS_PR et
+# TESTOS_DEPOT ; gh lit la PR sur GitHub.
+if [ -n "${TESTOS_PR:-}" ]; then
+    if ! gh pr view "$TESTOS_PR" --repo "$TESTOS_DEPOT" --json title,body \
+            --jq '.title + "\n\n" + (.body // "")' > "$BAC/message-pr.txt"; then
+        echo "ERREUR : PR $TESTOS_PR illisible avec gh (outil absent, connexion, réseau ?)" >&2
+        exit 1
+    fi
+    python3 tools/publier.py message < "$BAC/message-pr.txt"
+    echo "  OK : titre et description conformes"
+else
+    echo "-- ignoré : pas de PR (contrôle fait par Testos)"
+fi
+
 echo "== Compilation du moteur Rust =="
 # --locked (lot 3.4) : Cargo.lock est versionné, le build ne doit pas le modifier
 cargo build --release --locked --manifest-path moteur/Cargo.toml 2>&1

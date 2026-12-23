@@ -1,4 +1,4 @@
-# Mimicopy 2.2
+# Mimicopy
 
 Mimicopy fait des copies et des déplacements vérifiés par empreinte (BLAKE2b ou SHA-256), avec file d'attente,
 courbe de débit en temps réel, historique et icône dans la barre du haut.
@@ -6,8 +6,8 @@ courbe de débit en temps réel, historique et icône dans la barre du haut.
 ## Installation
 
 ```bash
-tar xzf mimicopy-2.2.tar.gz
-bash mimicopy-2.2/installer.sh
+tar xzf mimicopy-X.Y.Z.tar.gz   # X.Y.Z : la version téléchargée
+bash mimicopy-X.Y.Z/installer.sh
 ```
 
 Lancez l'installateur avec votre compte, sans sudo. Il affiche les paquets manquants,
@@ -25,11 +25,17 @@ sont repris.
 - **Clic droit dans un espace vide d'un dossier** : « Coller avec Mimicopy » colle
   ce que vous avez copié (Ctrl+C) ou coupé (Ctrl+X) dans Fichiers.
 - **Icône de la barre du haut** : avancement, copies en cours, « Coller les éléments
-  copiés… », historique, préférences, notes de version.
-- **Notes de version** : les évolutions version par version sont consultables dans
+  copiés… », historique, préférences, nouveautés.
+- **Nouveautés** : les évolutions version par version sont consultables dans
   l'application — depuis la fenêtre « À propos » (bouton « Voir les nouveautés »),
-  le menu de l'icône (« Notes de version ») ou la commande `mimicopy --notes-version`.
-  La version installée y est mise en évidence.
+  le menu de l'icône (« Nouveautés ») ou la commande `mimicopy --nouveautes`.
+  La version installée y est mise en évidence. Aucun accès à Internet n'est nécessaire.
+- **Version** : « À propos », le détail d'une opération dans l'historique, l'export CSV
+  et `mimicopy --version`. Un suffixe précise une installation faite entre deux
+  versions : `+468b6a8` (commit), `.modifie` (fichiers changés localement),
+  `+sources` (lancement sans installation), `+inconnu` (dépôt ou fichier illisible).
+  Une archive sans dépôt git n'a que le numéro : elle ne se distingue pas d'une
+  version publiée.
 - **Terminal** : `mimicopy copier --vers DOSSIER fichiers…` (ou `deplacer`, `verifier` ;
   `--simulation` pour un dry-run, voir la section dédiée ci-dessous).
 
@@ -160,7 +166,7 @@ ses fichiers : la revérification passe par l'historique.
     destination attendent (événement `attente_verrou`, annulables).
 - Fermez les applications qui modifient les fichiers pendant un déplacement : le contrôle
   des métadonnées précède la suppression et ne peut pas verrouiller ces applications.
-- À l'ouverture des fenêtres « Notes de version » et « Licence », tout le texte apparaît
+- À l'ouverture des fenêtres « Nouveautés » et « Licence », tout le texte apparaît
   surligné (sélection du début à la fin) : comportement GTK 4 des labels sélectionnables,
   reproduit à l'identique avec une application témoin minimale — il n'est pas propre à
   Mimicopy (défaut UI 2, documenté sans correction).
@@ -204,7 +210,8 @@ Le pipeline qualité et sécurité se lance d'une commande :
 bash tools/check.sh
 ```
 
-Il enchaîne : compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
+Il enchaîne : concordance des versions et du changelog, message de la PR (avec Testos),
+compilation et tests unitaires Rust (`cargo test`), tests unitaires Python
 (`unittest`), lint Rust (`clippy`) et Python (`ruff`), analyse sécurité Python (`bandit`),
 audit des dépendances Rust (`cargo-audit`), détection de secrets (`gitleaks`), analyse
 statique (`semgrep`, règles du projet dans `.semgrep.yml`) et tests d'intégration du
@@ -212,3 +219,10 @@ binaire compilé.
 
 Les pull requests sont testées automatiquement sur la machine de développement par
 [Testos](https://github.com/boudicourt/testos), qui poste le résultat sur la PR.
+
+**Version et changelog.** La description d'une PR `feat`, `fix` ou `perf` contient une ou
+plusieurs lignes `Changelog: phrase pour l'utilisateur` (ou `Changelog: aucun`), chacune
+sur une seule ligne. `python3 tools/publier.py preparer` en tire la prochaine version et
+la section de `CHANGELOG.md`, sur une branche dédiée. Les emplacements de la version sont
+déclarés dans `.publication.toml`. Tant que le tag `v2.2.0` n'existe pas, la première
+publication demande `preparer --depuis 468b6a8`.

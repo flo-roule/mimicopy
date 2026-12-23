@@ -1,0 +1,14 @@
+# Emplacements de la version, tenus à jour par tools/publier.py.
+# Une seule entrée par fichier.
+
+[[version]]
+fichier = "app/cs_noyau.py"
+motif = '^VERSION = "(\d+\.\d+\.\d+)"$'
+
+[[version]]
+fichier = "moteur/Cargo.toml"
+motif = '^version = "(\d+\.\d+\.\d+)"$'
+
+[[version]]
+fichier = "moteur/Cargo.lock"
+motif = '^name = "mimicopy-moteur"\nversion = "(\d+\.\d+\.\d+)"$'
