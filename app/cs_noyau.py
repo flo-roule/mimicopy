@@ -97,7 +97,7 @@ def moteur():
     return shutil.which("mimicopy-moteur") or local
 
 
-def version_affichee(chemin=None):
+def _lire_version(chemin):
     """Version à montrer : « 2.2.0 » publiée, « 2.2.0+468b6a8 » entre deux versions.
 
     Lue dans le fichier « version » écrit par installer.sh. Sans ce fichier,
@@ -105,7 +105,7 @@ def version_affichee(chemin=None):
     illisible ou ne correspond pas à VERSION : « +inconnu ».
     """
     try:
-        with open(chemin or os.path.join(DOSSIER_LIB, "version"), encoding="utf-8") as f:
+        with open(chemin, encoding="utf-8") as f:
             texte = f.read().strip()
     except FileNotFoundError:
         return VERSION + "+sources"
@@ -114,6 +114,16 @@ def version_affichee(chemin=None):
     if re.fullmatch(re.escape(VERSION) + r"(\+[0-9a-z]+(\.modifie)?)?", texte):
         return texte
     return VERSION + "+inconnu"
+
+
+# Lue une seule fois : une mise à jour pendant l'exécution ne doit pas faire
+# annoncer la nouvelle version par l'ancien code.
+_VERSION_INSTALLEE = _lire_version(os.path.join(DOSSIER_LIB, "version"))
+
+
+def version_affichee(chemin=None):
+    """Version de l'application en cours d'exécution (voir _lire_version)."""
+    return _VERSION_INSTALLEE if chemin is None else _lire_version(chemin)
 
 
 def version_moteur():

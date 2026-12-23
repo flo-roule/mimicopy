@@ -50,6 +50,19 @@ Les sections 2.2.0 et antérieures sont rédigées à la main à partir de
 `docs/versions.md`. Les phrases des changements suivants (#8 à #11) sont dans la
 PR de ce chantier. Première publication : `preparer --depuis 468b6a8`.
 
+Titre et lignes à mettre dans la PR (GitHub doit être réglé sur `PR_TITLE` et
+`PR_BODY` avant la fusion, sinon elles sont perdues) :
+
+```
+feat: rendre la version visible et livrer les nouveautés
+
+Changelog: Une simulation montre ce qu'une copie, un déplacement ou un miroir ferait, sans rien modifier.
+Changelog: L'écran « Nouveautés » présente les changements de chaque version par rubrique, avec leur date.
+Changelog: La version de Mimicopy s'affiche dans « À propos », dans l'historique et dans l'export, avec un repère précis entre deux versions.
+Changelog: L'état de chaque sauvegarde retrouvée se lit dès l'ouverture de la fenêtre de restauration.
+Changelog: Une commande incorrecte dans le terminal est signalée comme une erreur.
+```
+
 ## Points d'attention
 
 - `vibe/refonte-ui` réécrit « À propos » et « Notes de version » : au rebase,

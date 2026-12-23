@@ -6,8 +6,8 @@ courbe de débit en temps réel, historique et icône dans la barre du haut.
 ## Installation
 
 ```bash
-tar xzf mimicopy-*.tar.gz
-bash mimicopy-*/installer.sh
+tar xzf mimicopy-X.Y.Z.tar.gz   # X.Y.Z : la version téléchargée
+bash mimicopy-X.Y.Z/installer.sh
 ```
 
 Lancez l'installateur avec votre compte, sans sudo. Il affiche les paquets manquants,

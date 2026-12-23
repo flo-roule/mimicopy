@@ -95,6 +95,17 @@ class TestVersionAffichee(unittest.TestCase):
             with self.subTest(contenu):
                 self.assertEqual(self.lire(contenu), N.VERSION + "+inconnu")
 
+    def test_mise_a_jour_pendant_l_execution(self):
+        """L'instance ouverte garde la version de son propre code."""
+        lib = self.fichier.parent
+        shutil.copy2(RACINE / "app" / "cs_noyau.py", lib)
+        self.fichier.write_text(N.VERSION + "+aaaaaaa")
+        code = ("import cs_noyau as N, pathlib; "
+                "pathlib.Path('version').write_text(N.VERSION + '+bbbbbbb'); "
+                "print(N.version_affichee())")
+        r = subprocess.run([sys.executable, "-c", code], cwd=lib, capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), N.VERSION + "+aaaaaaa", r.stderr)
+
     def test_fichier_non_utf8(self):
         self.fichier.write_bytes(b"\xff\xfe")
         self.assertEqual(N.version_affichee(str(self.fichier)), N.VERSION + "+inconnu")
