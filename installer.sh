@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installe Mimicopy dans votre compte :
-#   - le moteur de copie (Rust) et l'application (Python, GTK 4) ;
+#   - le moteur de copie (Rust) et l'application (Python, GTK 4 / libadwaita) ;
 #   - l'icône de la barre du haut, lancée à l'ouverture de session ;
 #   - les actions du clic droit dans Fichiers (Nautilus).
 #
@@ -73,11 +73,13 @@ afficher_options_manquantes() {
 verifier_dependances() {
   local requis=() requis_txt=() p
   if ! command -v apt-get >/dev/null 2>&1 || ! command -v dpkg-query >/dev/null 2>&1; then
-    echo "Système sans apt : installez vous-même python3-gi, GTK 4 (introspection), AppIndicator et nautilus-python."
+    echo "Système sans apt : installez vous-même python3-gi, GTK 4 et libadwaita (introspection), AppIndicator et nautilus-python."
     return 0
   fi
-  for p in python3-gi gir1.2-gtk-4.0; do
-    paquet_installe "$p" || { requis+=("$p"); requis_txt+=("fenêtres de l'application (GTK 4)"); }
+  # Lot R1 : libadwaita est indispensable (l'application est maintenant une
+  # Adw.Application — Adw.AlertDialog, Adw.AboutDialog, Adw.ToolbarView).
+  for p in python3-gi gir1.2-gtk-4.0 libadwaita-1-0 gir1.2-adw-1; do
+    paquet_installe "$p" || { requis+=("$p"); requis_txt+=("fenêtres de l'application (GTK 4 / libadwaita)"); }
   done
   paquets_options
 
@@ -200,8 +202,8 @@ if [[ "$OPTION" == "--desinstaller" ]]; then
 fi
 
 if [[ "$OPTION" == "--sans-dependances" ]]; then
-  python3 -c 'import gi; gi.require_version("Gtk", "4.0")' 2>/dev/null \
-    || { echo "GTK 4 pour Python est indispensable :  sudo apt install python3-gi gir1.2-gtk-4.0"; exit 1; }
+  python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")' 2>/dev/null \
+    || { echo "GTK 4 et libadwaita pour Python sont indispensables :  sudo apt install python3-gi gir1.2-gtk-4.0 libadwaita-1-0 gir1.2-adw-1"; exit 1; }
   paquets_options
   afficher_options_manquantes
 else

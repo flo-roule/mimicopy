@@ -23,7 +23,9 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 VERSION = re.search(r'^VERSION = "(.+)"$', (RACINE / "app" / "cs_noyau.py").read_text(), re.M)[1]
 
-REQUIS = ["python3-gi", "gir1.2-gtk-4.0"]
+# Lot R1 : libadwaita est indispensable (Adw.Application, Adw.AlertDialog,
+# Adw.AboutDialog) — déclaré dans la liste REQUIS de installer.sh.
+REQUIS = ["python3-gi", "gir1.2-gtk-4.0", "libadwaita-1-0", "gir1.2-adw-1"]
 OPTIONS = [
     "gir1.2-gtk-3.0",
     "gir1.2-ayatanaappindicator3-0.1",
@@ -34,10 +36,19 @@ OPTIONS = [
 
 SHIMS = {
     "python3": """#!/bin/sh
-# Shim de test : simule la vérification « GTK 4 pour Python » de installer.sh.
+# Shim de test : simule la vérification « GTK 4 / libadwaita pour Python »
+# de installer.sh (--sans-dependances). Le script -c est inspecté : chaque
+# bibliothèque mentionnée est contrôlée par sa propre variable d'état
+# (MIMICOPY_TEST_GTK4 pour Gtk, MIMICOPY_TEST_ADW pour Adw) — permet de
+# simuler « GTK4 présent / Adw absent » (trou de couverture, revue lot R1).
 if [ "$1" = "-c" ]; then
-  [ "${MIMICOPY_TEST_GTK4:-1}" = "1" ] && exit 0
-  exit 1
+  case "$2" in
+    *Gtk*) [ "${MIMICOPY_TEST_GTK4:-1}" = "1" ] || exit 1 ;;
+  esac
+  case "$2" in
+    *Adw*) [ "${MIMICOPY_TEST_ADW:-1}" = "1" ] || exit 1 ;;
+  esac
+  exit 0
 fi
 exec /usr/bin/python3 "$@"
 """,
@@ -165,7 +176,7 @@ class TestInstaller(unittest.TestCase):
         self.etat = base / "paquets-installes"
         self.etat.write_text("")
 
-    def _env(self, paquets=(), gtk4=True, apt_echec=False):
+    def _env(self, paquets=(), gtk4=True, adw=True, apt_echec=False):
         env = dict(os.environ)
         for variable in ("DISPLAY", "WAYLAND_DISPLAY", "SUDO_USER"):
             env.pop(variable, None)
@@ -175,6 +186,7 @@ class TestInstaller(unittest.TestCase):
         env["XDG_DATA_HOME"] = str(self.donnees)
         env["MIMICOPY_TEST_ETAT"] = str(self.etat)
         env["MIMICOPY_TEST_GTK4"] = "1" if gtk4 else "0"
+        env["MIMICOPY_TEST_ADW"] = "1" if adw else "0"
         env["MIMICOPY_TEST_APT_FAIL"] = "1" if apt_echec else "0"
         self.etat.write_text("".join(f"{p}\n" for p in paquets))
         return env
@@ -276,9 +288,19 @@ class TestInstaller(unittest.TestCase):
         self.assertTrue(self._installe())
 
     def test_sans_dependances_gtk4_absent(self):
+        # Lot R1 : le contrôle --sans-dependances couvre désormais GTK 4 ET
+        # libadwaita (message et code de sortie mis à jour en conséquence).
         code, sortie = self._lancer("--sans-dependances", paquets=REQUIS, gtk4=False)
         self.assertEqual(code, 1, sortie)
-        self.assertIn("GTK 4 pour Python est indispensable", sortie)
+        self.assertIn("GTK 4 et libadwaita pour Python sont indispensables", sortie)
+        self.assertFalse(self._installe())
+
+    def test_sans_dependances_adw_absent(self):
+        """Revue lot R1 (trou de couverture) : « GTK 4 présent / Adw absent »
+        doit échouer aussi — libadwaita est indispensable depuis R1."""
+        code, sortie = self._lancer("--sans-dependances", paquets=REQUIS, adw=False)
+        self.assertEqual(code, 1, sortie)
+        self.assertIn("GTK 4 et libadwaita pour Python sont indispensables", sortie)
         self.assertFalse(self._installe())
 
     def test_notes_de_version_installees_puis_retirees(self):

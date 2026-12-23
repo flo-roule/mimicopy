@@ -23,6 +23,16 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
+# Lot R1 — libadwaita est INDISPENSABLE (philosophie de installer.sh) : sans
+# elle, message clair et sortie immédiate, plutôt qu'un crash d'import GI.
+try:
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw  # noqa: E402
+except (ImportError, ValueError):
+    sys.stderr.write(
+        "Mimicopy nécessite libadwaita, absente de ce système.\n"
+        "Installez-la puis relancez :  sudo apt install libadwaita-1-0 gir1.2-adw-1\n")
+    sys.exit(1)
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,10 +57,76 @@ CSS = """
 .cs-titre { font-size: 1.25em; font-weight: 700; }
 .cs-pct { font-size: 2.2em; font-weight: 300; font-feature-settings: "tnum"; }
 .cs-valeur { font-feature-settings: "tnum"; }
-.cs-erreur { color: #c01c28; font-weight: 600; }
-.cs-ok { color: #26a269; font-weight: 600; }
-.cs-attente { color: #c64600; font-weight: 600; }
+.cs-stats > flowboxchild { padding: 0; }
+/* Arbitrage utilisateur (contre-revue R3) — classes sémantiques :
+   couleurs NOMMÉES natives Adwaita (@error_color / @success_color /
+   @warning_color, définies par libadwaita en oklab relatif au fond —
+   luminosité plafonnée à 0,5 en clair, planchée à 0,85 en sombre) au
+   lieu des couleurs en dur #c01c28 / #26a269 / #c64600, qui mesuraient
+   sous le seuil WCAG AA en sombre (1,78:1 à 4,29:1) et pour cs-ok en
+   clair (3,12:1). Graisse 600 conservée ; l'information reste portée
+   par le texte (pattern R2). Ratios avant/après mesurés par
+   tools/mesure-contrastes-r3.py (rendu réel, 2 schemes x 4 accents
+   Yaru) — table dans docs/plan-refonte-ui.md, journal « Écarts
+   validés ». Sur une libadwaita trop ancienne pour définir ces noms,
+   la déclaration est ignorée par le parseur CSS : dégradé gracieux en
+   couleur de texte par défaut, l'information restant portée par le
+   texte. */
+.cs-erreur { color: @error_color; font-weight: 600; }
+.cs-ok { color: @success_color; font-weight: 600; }
+.cs-attente { color: @warning_color; font-weight: 600; }
 .cs-carte { border: 1px solid alpha(currentColor, 0.15); border-radius: 10px; padding: 12px; }
+/* Lot R1 (révision revue) — pastille « Version installée » : couleurs
+   NOMMÉES d'Adwaita uniquement (aucune couleur en dur, suit le thème
+   clair/sombre et l'accent choisi). REVUE : le couple précédent
+   (texte @accent_color sur fond teinté) mesurait 3,93:1 / 3,30:1 sur les
+   couleurs résolues (Yaru, accent orange) — sous le seuil AA. Nouveau
+   couple : texte en couleur de texte par défaut de la carte
+   (@card_fg_color), INDÉPENDANT de l'accent → contraste élevé garanti
+   dans les deux schemes et pour tout accent ; l'identité accent est
+   portée par le fond teinté et le liseré (éléments décoratifs :
+   l'information est portée par le texte, pas par la couleur).
+   Ratios mesurés par tools/mesure-contrastes.py (couleurs réellement
+   résolues + composition alpha + formule WCAG, méthode validée en
+   reproduisant à l'identique les 3,93:1/3,30:1 de la revue sur l'ancien
+   CSS) : au moins 8,6:1 partout — 2 schemes x 4 accents Yaru
+   (orange 8,91/8,76, bleu 8,75/9,08, vert 8,84/8,86, rouge 8,63/9,26
+   en clair/sombre). Le liseré est décoratif (l'information est portée
+   par le texte) : le critère non-textuel WCAG 1.4.11 ne s'y applique
+   pas. */
+.cs-pastille {
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @card_fg_color;
+  border: 1px solid @accent_bg_color;
+  border-radius: 9999px;
+  padding: 2px 10px;
+  font-size: 0.8em;
+  font-weight: 700;
+}
+/* Intérieur des cartes (la classe native .card d'Adwaita a padding: 0). */
+.cs-carte-contenu { padding: 14px 16px; }
+/* Lot R2 — DialogueBackups (maquette écran 3) : nom de sauvegarde en
+   chasse fixe (l'équivalent du <code> de la maquette), et ligne de détail
+   « restaurable » en GRAS (couleur de texte par défaut du thème).
+   AUCUNE couleur de texte introduite : mesuré avec la méthode de
+   tools/mesure-contrastes.py (couleurs nommées résolues sur widgets
+   réalisés + composition alpha + formule WCAG), toute couleur sémantique
+   en petit texte échoue WCAG AA sur au moins un thème réel :
+   - thème libadwaita par défaut : @warning_color passe (pire 5,96:1 clair,
+     6,67:1 sombre) ;
+   - thème Yaru (session Ubuntu de l'utilisateur, valeurs lues dans le
+     gresource du thème et résolues par lookup_color) : @warning_color =
+     #f99b11 → 2,2:1 sur fond clair, @success_color = #109b26 → 3,7:1 :
+     SOUS LE SEUIL AA de 4,5:1.
+   L'emphase « restaurable » est donc portée par la graisse et la couleur
+   de texte par défaut (contraste garanti par le thème, mesuré ≥ 8,6:1 en
+   R1 pour @card_fg_color), jamais par une couleur ; l'information est
+   portée par le texte (« destination absente : restaurable »). Écarts
+   assumés par rapport à la maquette (qui colorait restaurable en orange
+   et supprimable en vert en précisant que ses couleurs sont
+   illustratives) : déclarés dans le rapport du lot R2. */
+.cs-mono { font-family: monospace; }
+.cs-restaurable { font-weight: 600; }
 """
 
 
@@ -76,6 +152,20 @@ def marges(w, m=18):
     return w
 
 
+def bouton(texte, classe=None):
+    """Bouton dont le libellé s'ENVELOPPE (lot R2, reflow 360 px CA-R4) :
+    un Gtk.Button(label=…) rapporte la largeur TOTALE du texte comme
+    largeur minimale, ce qui imposerait au dialogue une largeur minimale
+    égale au bouton le plus long ; avec un label enveloppé, la largeur
+    minimale est celle du mot le plus long et le texte reste entièrement
+    visible (pas d'ellipse sur un libellé qui indique un compte)."""
+    b = Gtk.Button()
+    b.set_child(lbl(texte, xalign=0.5, wrap=True))
+    if classe:
+        b.add_css_class(classe)
+    return b
+
+
 def fermer_sur_echap(fenetre):
     """Ferme la fenêtre sur Échap (navigation clavier, fenêtres sobles)."""
     def touche(_c, key, _code, _state):
@@ -86,6 +176,35 @@ def fermer_sur_echap(fenetre):
     cle = Gtk.EventControllerKey()
     cle.connect("key-pressed", touche)
     fenetre.add_controller(cle)
+
+
+def outiller_fenetre(fenetre, titre, icone=None):
+    """Lot R1 — chrome au style cible de la refonte libadwaita : pose un
+    Adw.HeaderBar (barre de titre, contrôles CSD natifs) et une
+    Adw.ToolbarView sur `fenetre`, et renvoie la ToolbarView, dont le contenu reste
+    à poser par l'appelant (vue.set_content(...)).
+
+    Sur une fenêtre TRANSITOIRE (transient_for posé), GTK n'affiche que le
+    bouton fermer natif — plus de décorations avec boutons réduire/
+    agrandir, conforme à la maquette (vérifié par sonde sur la session
+    réelle). Sur une fenêtre principale (non transitoire), les contrôles
+    natifs complets du gestionnaire de fenêtres s'affichent.
+
+    Lot R3 — paramètre optionnel `icone` : pose l'icône de l'application en
+    début de barre (maquette écran 1, où la mascotte décorative de l'ancien
+    en-tête est déplacée dans la barre de titre). Sans effet pour les
+    appelants R1/R2 qui ne le passent pas."""
+    vue = Adw.ToolbarView()
+    barre = Adw.HeaderBar()
+    barre.set_title_widget(Adw.WindowTitle(title=titre))
+    if icone:
+        image = Gtk.Image.new_from_icon_name(icone)
+        image.set_pixel_size(24)
+        barre.pack_start(image)
+    # Barre de la fenêtre et non de la vue : sinon GTK ajoute la sienne au-dessus.
+    fenetre.set_titlebar(barre)
+    fenetre.set_child(vue)
+    return vue
 
 
 def ouvrir(chemin):
@@ -126,9 +245,9 @@ class Courbe(Gtk.DrawingArea):
     """Débit en temps réel en fonction de l'avancement, comme sous Windows :
     orange pendant la copie, bleu pendant la vérification."""
 
-    def __init__(self):
+    def __init__(self, hauteur=150):
         super().__init__()
-        self.set_content_height(150)
+        self.set_content_height(hauteur)
         self.set_hexpand(True)
         self.tache = None
         self.set_draw_func(self.dessiner)
@@ -211,28 +330,98 @@ class Courbe(Gtk.DrawingArea):
 # ---------------------------------------------------- fenêtre principale --
 
 class FenetrePrincipale(Gtk.ApplicationWindow):
-    """Suit la file d'attente : l'opération en cours, puis les suivantes."""
+    """Suit la file d'attente : l'opération en cours, puis les suivantes.
+
+    Lot R3 — style Adw (maquette écrans 1-2), format PAYSAGE validé par
+    l'utilisateur : cible ~960x560, DEUX colonnes — à gauche la carte
+    « opération en cours » (titre, destination, phase, gros % tabulaire,
+    barre de progression, courbe de débit, grille de statistiques, boutons
+    Pause / limite de débit / Annuler) ; à droite « À suivre » (liste
+    encadrée avec switch de pause de file) et « Fichiers traités » (liste
+    encadrée). Les colonnes s'empilent quand la largeur manque
+    (Adw.WrapBox + largeurs minimales : reflow 360 px, CA-R4). Chrome : outiller_fenetre
+    (Adw.ToolbarView + Adw.HeaderBar native, pattern R1/R2). État vide :
+    Adw.StatusPage « Aucune opération en cours » avec bouton suggéré
+    « Coller des fichiers » (ouvre FenetreColler). Bilan de fin en carte
+    (Ouvrir la destination, Recopier les échecs, Détails).
+
+    CONTRATS STRICTEMENT PRÉSERVÉS (prouvés par exécution avec fausse tâche
+    enregistreuse — tests/test_refonte_r3.py) : bouton Annuler → confirmation
+    (Gtk.AlertDialog inchangé, défaut sûr « Continuer ») puis Tache.annuler()
+    (commande moteur « annuler ») ; toggle Pause → Tache.pause()/reprendre() ;
+    DropDown de limite → Tache.limiter() ; switch de pause de file →
+    File.mettre_en_pause() ; Monter/Descendre/Retirer → File.deplacer()/
+    retirer() ; boutons du bilan routés comme avant ; listener de suivi des
+    événements progres inchangé (cs_noyau intouché) ; hide_on_close conservé ;
+    nom D-Bus fr.mimicopy.Mimicopy inchangé (APP_ID).
+    """
 
     def __init__(self, app):
         super().__init__(application=app, title="Mimicopy")
         self.app = app
-        self.set_default_size(620, -1)
+        self.set_default_size(960, 560)
         self.set_hide_on_close(True)
         self.tache = None
         self.nb_fichiers_vus = 0
         self.question_affichee = None
 
+        vue = outiller_fenetre(self, "Mimicopy", icone=ICONE)
+        defilement = Gtk.ScrolledWindow()
+        defilement.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        vue.set_content(defilement)
         racine = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(racine)
+        defilement.set_child(racine)
+
+        # -- état vide (maquette écran 2) --
+        self.vue_vide = Adw.StatusPage(
+            icon_name=ICONE,
+            title="Aucune opération en cours",
+            description="Copiez ou déplacez des fichiers depuis Fichiers (clic droit), "
+                        "ou collez-les ici pour démarrer une copie vérifiée par empreinte.")
+        self.b_coller = Gtk.Button(label="Coller des fichiers")
+        self.b_coller.add_css_class("suggested-action")
+        self.b_coller.set_halign(Gtk.Align.CENTER)
+        self.b_coller.connect("clicked", lambda *_: FenetreColler(self.app).present())
+        self.vue_vide.set_child(self.b_coller)
+        racine.append(self.vue_vide)
+
+        # -- opération en cours : deux colonnes paysage (maquette écran 1) --
+        # Disposition responsive native : Adw.WrapBox passe les colonnes à
+        # la ligne quand la largeur manque. Chaque colonne porte une largeur
+        # minimale (set_size_request) qui fixe le point de bascule : côte à
+        # côte au-delà de 320 + 280 + espacement (~612 px de contenu), empilées
+        # en dessous (reflow 360 px, CA-R4 — vérifié par exécution sur
+        # broadway : à 360 px la fenêtre n'est PAS élargie et les colonnes
+        # s'empilent pleine largeur). hexpand/vexpand remplissent la largeur
+        # et la hauteur dans les deux dispositions. NOTE : la média-query
+        # « 1000 px » de la maquette HTML porte sur le viewport du navigateur ;
+        # transposée à la largeur de la fenêtre elle contredirait le format
+        # paysage 960 px validé (qui doit montrer les deux colonnes) — écart
+        # d'interprétation signalé dans le rapport du lot R3.
+        self.colonnes = Adw.WrapBox()
+        self.colonnes.set_child_spacing(12)
+        self.colonnes.set_line_spacing(12)
+        racine.append(self.colonnes)
+        gauche = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                         hexpand=True, vexpand=True)
+        gauche.set_size_request(320, -1)
+        droite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                         hexpand=True, vexpand=True)
+        droite.set_size_request(280, -1)
+        self.colonnes.append(gauche)
+        self.colonnes.append(droite)
+
+        # colonne gauche : carte « opération en cours »
+        carte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        carte.add_css_class("card")
+        contenu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        contenu.add_css_class("cs-carte-contenu")
+        carte.append(contenu)
+        gauche.append(carte)
 
         tete = Gtk.Box(spacing=12)
-        mascotte = Gtk.Image.new_from_icon_name(ICONE)
-        mascotte.set_pixel_size(56)
-        mascotte.set_valign(Gtk.Align.START)
-        tete.append(mascotte)
         texte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-        self.l_titre = lbl("Aucune opération en cours", "cs-titre", ellipsize=Pango.EllipsizeMode.END)
-        self.l_titre.set_hexpand(True)
+        self.l_titre = lbl("", "heading", ellipsize=Pango.EllipsizeMode.END)
         # Lot D2 : badge « Simulation » sur la carte d'opération — sobre,
         # suit le thème (classe existante, aucune couleur en dur) ; le
         # libellé est lu tel quel par les lecteurs d'écran.
@@ -242,42 +431,78 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
             "Dry-run : aucun fichier n'est créé, modifié ou supprimé ; "
             "rien n'est enregistré dans l'historique.")
         self.badge_simulation.set_visible(False)
+        self.l_titre.set_hexpand(True)
         ligne_titre = Gtk.Box(spacing=8)
         ligne_titre.append(self.l_titre)
         ligne_titre.append(self.badge_simulation)
         self.l_dest = lbl("", "dim-label", ellipsize=Pango.EllipsizeMode.MIDDLE)
-        self.l_phase = lbl("")
-        texte.append(ligne_titre)
-        texte.append(self.l_dest)
-        texte.append(self.l_phase)
+        self.l_phase = lbl("", wrap=True)
+        for l in (ligne_titre, self.l_dest, self.l_phase):
+            texte.append(l)
         tete.append(texte)
         self.l_pct = lbl("", "cs-pct", xalign=1.0)
         tete.append(self.l_pct)
-        racine.append(tete)
+        contenu.append(tete)
 
-        self.courbe = Courbe()
-        racine.append(self.courbe)
-        self.barre = Gtk.ProgressBar()
-        racine.append(self.barre)
+        self.barre = Gtk.ProgressBar(hexpand=True)
+        contenu.append(self.barre)
+        self.courbe = Courbe(hauteur=110)
+        contenu.append(self.courbe)
 
+        # Grille de statistiques. Les valeurs LONGUES (fichier en cours,
+        # « ce fichier », attente, verrou) occupent toute la largeur : elles
+        # ne doivent pas être ellipsées (« ne débranchez pas le support » est
+        # un message de sécurité). Les valeurs courtes sont groupées par
+        # paires (maquette écran 1) pour tenir dans la hauteur du paysage.
         self.grille = Gtk.Grid(column_spacing=16, row_spacing=6)
-        racine.append(self.grille)
+        contenu.append(self.grille)
         self.valeurs = {}
         self.lignes = {}
-        for i, (cle, nom) in enumerate([
-            ("fichier", "Fichier en cours"), ("ce_fichier", "Ce fichier"), ("donnees", "Données"),
-            ("fichiers", "Fichiers"), ("debit", "Débit"), ("temps", "Temps"), ("erreurs", "Erreurs"),
-            ("reseau", "Réseau"), ("attente", "Attente"), ("verrou", "Verrou"),
-        ]):
+        pleines_largeur = {"fichier", "ce_fichier", "attente", "verrou"}
+        stats = [("fichier", "Fichier en cours"), ("ce_fichier", "Ce fichier"),
+                 ("donnees", "Données"), ("fichiers", "Fichiers"), ("debit", "Débit"),
+                 ("temps", "Temps"), ("erreurs", "Erreurs"), ("reseau", "Réseau"),
+                 ("attente", "Attente"), ("verrou", "Verrou")]
+        # Les valeurs courtes vont dans un Gtk.FlowBox : deux colonnes égales
+        # quand la largeur le permet, une par ligne sinon (360 px), sans ellipse.
+        courtes = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                              min_children_per_line=1, max_children_per_line=2,
+                              column_spacing=16, row_spacing=6)
+        courtes.add_css_class("cs-stats")
+        largeur_noms = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        self.cellules = {}
+        rangee = 0
+        for cle, nom in stats:
             n = lbl(nom, "dim-label")
-            v = lbl("—", "cs-valeur", ellipsize=Pango.EllipsizeMode.MIDDLE)
+            n.set_yalign(0)
+            largeur_noms.add_widget(n)
+            v = lbl("—", "cs-valeur", wrap=True)
             v.set_hexpand(True)
-            self.grille.attach(n, 0, i, 1, 1)
-            self.grille.attach(v, 1, i, 1, 1)
+            if cle in pleines_largeur:
+                self.grille.attach(n, 0, rangee, 1, 1)
+                self.grille.attach(v, 1, rangee, 1, 1)
+                rangee += 1
+            else:
+                if not self.cellules:
+                    self.grille.attach(courtes, 0, rangee, 2, 1)
+                    rangee += 1
+                cellule = Gtk.Box(spacing=16, hexpand=True)
+                cellule.append(n)
+                cellule.append(v)
+                enfant = Gtk.FlowBoxChild(focusable=False)
+                enfant.set_child(cellule)
+                courtes.append(enfant)
+                self.cellules[cle] = enfant
             self.valeurs[cle] = v
             self.lignes[cle] = (n, v)
 
-        boutons = Gtk.Box(spacing=8)
+        # Boutons d'action dans un Adw.WrapBox : « Annuler » est poussé à
+        # droite par l'espaceur extensible tant que la largeur suffit, et
+        # passe à la ligne sinon (reflow 360 px, CA-R4 — sonde broadway : à
+        # 300 px de large, « Annuler » passe effectivement à la ligne).
+        boutons = Adw.WrapBox()
+        boutons.set_child_spacing(8)
+        boutons.set_line_spacing(8)
         self.b_pause = Gtk.ToggleButton(label="Pause")
         self.b_pause.connect("toggled", self.basculer_pause)
         boutons.append(self.b_pause)
@@ -289,50 +514,68 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         self.b_annuler = Gtk.Button(label="Annuler")
         self.b_annuler.connect("clicked", self.annuler)
         boutons.append(self.b_annuler)
-        racine.append(boutons)
+        contenu.append(boutons)
 
-        # bilan de l'opération terminée
-        self.bilan = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.bilan.add_css_class("cs-carte")
+        # bilan de l'opération terminée (carte ; boutons routés comme avant)
+        self.bilan = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.bilan.add_css_class("card")
+        contenu_bilan = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        contenu_bilan.add_css_class("cs-carte-contenu")
+        self.bilan.append(contenu_bilan)
         self.l_bilan = lbl("", wrap=True, selectable=True)
-        self.bilan.append(self.l_bilan)
-        bb = Gtk.Box(spacing=8)
-        self.b_dest = Gtk.Button(label="Ouvrir la destination")
+        contenu_bilan.append(self.l_bilan)
+        bb = Adw.WrapBox()
+        bb.set_child_spacing(8)
+        bb.set_line_spacing(8)
+        self.b_dest = bouton("Ouvrir la destination")
         self.b_dest.connect("clicked", lambda *_: self.tache and self.tache.dest and ouvrir(self.tache.dest))
-        self.b_recopier = Gtk.Button(label="Recopier les échecs")
+        self.b_recopier = bouton("Recopier les échecs")
         self.b_recopier.connect("clicked", self.recopier_echecs)
-        self.b_details = Gtk.Button(label="Détails")
+        self.b_details = bouton("Détails")
         self.b_details.connect("clicked", self.details)
         for b in (self.b_dest, self.b_recopier, self.b_details):
             bb.append(b)
-        self.bilan.append(bb)
+        contenu_bilan.append(bb)
         self.bilan.set_visible(False)
-        racine.append(self.bilan)
+        gauche.append(self.bilan)
 
-        # fichiers traités
-        exp = Gtk.Expander(label="Fichiers traités")
-        sw = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260)
-        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.lb_fichiers = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        sw.set_child(self.lb_fichiers)
-        exp.set_child(sw)
-        racine.append(exp)
-
-        # file d'attente
-        self.exp_file = Gtk.Expander(label="À suivre")
-        bf = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # colonne droite : « À suivre » puis « Fichiers traités », en listes
+        # encadrées (boxed-list, maquette écran 1)
+        self.l_file_titre = lbl("À suivre", "heading")
+        droite.append(self.l_file_titre)
+        defilement_file = Gtk.ScrolledWindow(min_content_height=80, max_content_height=200)
+        defilement_file.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.lb_file = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        bf.append(self.lb_file)
-        lp = Gtk.Box(spacing=8)
+        self.lb_file.add_css_class("boxed-list")
+        defilement_file.set_child(self.lb_file)
+        droite.append(defilement_file)
+        # Première rangée PERMANENTE de la liste « À suivre » : le switch de
+        # pause de file (maj_file vide la liste en la préservant).
+        self.rangee_pause = Gtk.Box(spacing=10)
+        marges(self.rangee_pause, 10)
         self.sw_pause_file = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.sw_pause_file.connect("notify::active", lambda s, _p: app.file.mettre_en_pause(s.get_active()))
-        lp.append(self.sw_pause_file)
-        lp.append(lbl("Ne pas lancer les opérations suivantes (celle en cours continue)", wrap=True))
-        bf.append(lp)
-        self.exp_file.set_child(bf)
-        racine.append(self.exp_file)
+        self.rangee_pause.append(self.sw_pause_file)
+        self.rangee_pause.append(lbl("Ne pas lancer les opérations suivantes (celle en cours continue)", wrap=True))
+        # Gtk.ListBox enveloppe chaque enfant dans un ListBoxRow : on pose la
+        # rangée explicitement pour que maj_file puisse la reconnaître et la
+        # préserver en vidant la liste.
+        self.rangee_pause_row = Gtk.ListBoxRow()
+        self.rangee_pause_row.set_child(self.rangee_pause)
+        self.lb_file.append(self.rangee_pause_row)
 
-        GLib.timeout_add(250, self.rafraichir)
+        self.l_traites_titre = lbl("Fichiers traités", "heading")
+        droite.append(self.l_traites_titre)
+        defilement_traites = Gtk.ScrolledWindow(min_content_height=120, max_content_height=280)
+        defilement_traites.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.lb_fichiers = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.lb_fichiers.add_css_class("boxed-list")
+        defilement_traites.set_child(self.lb_fichiers)
+        droite.append(defilement_traites)
+
+        self.colonnes.set_visible(False)  # état vide au départ : StatusPage
+        self._source_rafraichir = GLib.timeout_add(250, self.rafraichir)
+        self.connect("destroy", lambda *_: GLib.source_remove(self._source_rafraichir))
         self.maj_file()
 
     # -- actions
@@ -395,6 +638,8 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         lim = int(tache.options.get("limite", N.charger_config().get("limite", 0)) or 0)
         self.dd_limite.set_selected(next((i for i, x in enumerate(LIMITES) if int(x[1]) == lim), 0))
         self.bilan.set_visible(False)
+        self.vue_vide.set_visible(False)
+        self.colonnes.set_visible(True)
         self.l_titre.set_label(tache.titre)
         self.badge_simulation.set_visible(tache.simulation)
         self.l_dest.set_label(("vers " + tache.dest) if tache.dest else "")
@@ -403,6 +648,8 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         n, v = self.lignes[cle]
         n.set_visible(visible)
         v.set_visible(visible)
+        if cle in self.cellules:
+            self.cellules[cle].set_visible(visible)
         v.set_label(texte)
 
     def rafraichir(self):
@@ -474,9 +721,10 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         self.nb_fichiers_vus = len(t.fichiers)
         for f in nouveaux[-50:]:
             r = Gtk.Box(spacing=8)
+            marges(r, 8)
             r.append(lbl(os.path.basename(f["dst"]), ellipsize=Pango.EllipsizeMode.MIDDLE))
             r.get_first_child().set_hexpand(True)
-            et = lbl(N.ETATS_FICHIER.get(f["etat"], f["etat"]), xalign=1.0)
+            et = lbl(N.ETATS_FICHIER.get(f["etat"], f["etat"]), xalign=1.0, wrap=True)
             if f["etat"] in N.ETATS_ECHEC:
                 et.add_css_class("cs-erreur")
                 et.set_tooltip_text(f.get("message", ""))
@@ -497,11 +745,11 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
             self.question_affichee = t.question
             self.present()
             if t.question["q"] == "conflits":
-                DialogueConflits(self, t, t.question).present()
+                DialogueConflits(self, t, t.question).present(self)
             elif t.question["q"] == "miroir":
-                DialogueMiroir(self, t, t.question).present()
+                DialogueMiroir(self, t, t.question).present(self)
             elif t.question["q"] == "backups":
-                DialogueBackups(self, t, t.question).present()
+                DialogueBackups(self, t, t.question).present(self)
         return True
 
     def terminer(self, t):
@@ -537,13 +785,20 @@ class FenetrePrincipale(Gtk.ApplicationWindow):
         self.bilan.set_visible(True)
 
     def maj_file(self):
-        self.lb_file.remove_all()
+        # vide la liste « À suivre » SAUF sa première rangée (switch de pause)
+        enfant = self.lb_file.get_first_child()
+        while enfant:
+            suivant = enfant.get_next_sibling()
+            if enfant is not self.rangee_pause_row:
+                self.lb_file.remove(enfant)
+            enfant = suivant
         attente = self.app.file.en_attente()
-        self.exp_file.set_label(f"À suivre ({len(attente)})")
+        self.l_file_titre.set_label(f"À suivre ({len(attente)})")
         if not attente:
-            self.lb_file.append(lbl("Aucune autre opération en attente.", "dim-label"))
+            self.lb_file.append(marges(lbl("Aucune autre opération en attente.", "dim-label", wrap=True), 10))
         for t in attente:
             r = Gtk.Box(spacing=6)
+            marges(r, 8)
             b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
             lt = Gtk.Box(spacing=6)
             titre = lbl(t.titre, ellipsize=Pango.EllipsizeMode.END)
@@ -609,23 +864,54 @@ def resume_fin(t):
 
 # ------------------------------------------------------------ dialogues --
 
-class DialogueConflits(Gtk.Window):
+class DialogueConflits(Adw.AlertDialog):
+    """Lot R1 — migré en Adw.AlertDialog (était un Gtk.Window modal).
+
+    Contrat préservé : même information (exemples de conflits en
+    liste, style retenu en revue du lot R1), mêmes choix radio (défaut issu de
+    la config), même routage vers le moteur via Tache.repondre (« conflit »)
+    pour « Continuer », fermeture = « Annuler l'opération » (close-response,
+    comme le close-request d'avant) — Échap suit désormais la fermeture.
+    DÉFAUT CHANGÉ (arbitrage utilisateur validé en revue R1) : « Annuler
+    l'opération » est le bouton par défaut (suggested + default-response) au
+    lieu de « Continuer » — Entrée annule l'opération au lieu d'appliquer la
+    politique radio (qui peut être « tout remplacer ») ; Annuler préserve les
+    fichiers déjà vérifiés (lot 1). Le clic sur « Continuer » route toujours
+    la politique radio, inchangé. Le contenu riche passe par extra-child ;
+    le dialogue défile tout seul si le contenu dépasse (vérifié par sonde)."""
+
     def __init__(self, parent, tache, q):
-        super().__init__(title="Fichiers déjà présents", transient_for=parent, modal=True)
+        super().__init__()
         self.tache = tache
-        self.set_default_size(560, -1)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
-        b.append(lbl(f"{q['n']} élément(s) existent déjà dans la destination.", "heading", wrap=True))
-        g = Gtk.Grid(column_spacing=14, row_spacing=4)
-        for c, titre in enumerate(("Nom", "Ici (source)", "Déjà dans la destination")):
-            g.attach(lbl(titre, "dim-label"), c, 0, 1, 1)
-        for i, e in enumerate(q.get("exemples", []), start=1):
-            g.attach(lbl(e["nom"] + ("/" if e.get("dossier") else ""), ellipsize=Pango.EllipsizeMode.MIDDLE), 0, i, 1, 1)
-            for c, (ta, da) in enumerate(((e["taille_src"], e["date_src"]), (e["taille_dst"], e["date_dst"])), start=1):
-                txt = N.fmt_date(da) if e.get("dossier") else f"{N.fmt_taille(ta)}, {N.fmt_date(da)}"
-                g.attach(lbl(txt, "cs-valeur"), c, i, 1, 1)
-        b.append(g)
+        self.repondu = False
+        self.set_title("Fichiers déjà présents")
+        self.set_heading("Fichiers déjà présents")
+        self.set_body(f"{q['n']} élément(s) existent déjà dans la destination.")
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        b.set_margin_top(6)
+        self.set_extra_child(b)
+        # Exemples de conflits — style liste retenu en revue du lot R1 : nom
+        # sur une ligne, détail « source : … · destination : … » en dessous.
+        # Une grille 3 colonnes écrasait les noms sous GTK 4 (un label ellipsé
+        # rapporte une largeur naturelle minimale : la colonne se calait sur
+        # l'en-tête « Nom » — défaut déjà présent avant le lot R1, visible sur
+        # la capture « avant ») et ne refluait pas à 360 px. Ici : nom ellipsé
+        # au milieu (colonne flexible), détail en label enveloppé (reflow
+        # parfait), toutes les informations sont conservées.
+        for e in q.get("exemples", []):
+            ligne = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            nom = lbl(e["nom"] + ("/" if e.get("dossier") else ""),
+                      ellipsize=Pango.EllipsizeMode.MIDDLE)
+            nom.set_hexpand(True)
+            ligne.append(nom)
+            if e.get("dossier"):
+                detail = (f"source : {N.fmt_date(e['date_src'])}"
+                          f" · destination : {N.fmt_date(e['date_dst'])}")
+            else:
+                detail = (f"source : {N.fmt_taille(e['taille_src'])}, {N.fmt_date(e['date_src'])}"
+                          f" · destination : {N.fmt_taille(e['taille_dst'])}, {N.fmt_date(e['date_dst'])}")
+            ligne.append(lbl(detail, "dim-label caption", wrap=True))
+            b.append(ligne)
         b.append(lbl("Que faire des fichiers déjà présents ?"))
         self.choix = {}
         groupe = None
@@ -641,7 +927,9 @@ class DialogueConflits(Gtk.Window):
             self.choix[cle] = cb
             b.append(cb)
             if cle == "intelligent":
-                ld = Gtk.Box(spacing=8, margin_start=28)
+                # Lot R1 : libellé AU-DESSUS de la liste (plus côte à côte) pour
+                # que la ligne puisse rétrécir à 360 px sans défilement horizontal.
+                ld = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_start=28)
                 ld.append(lbl("Fichiers vraiment différents :", "dim-label"))
                 self.dd_diff = Gtk.DropDown.new_from_strings([x[1] for x in DIFFERENTS])
                 cles = [x[0] for x in DIFFERENTS]
@@ -650,7 +938,8 @@ class DialogueConflits(Gtk.Window):
                 ld.append(self.dd_diff)
                 b.append(ld)
                 cb.connect("toggled", lambda c, w=ld: w.set_sensitive(c.get_active()))
-        self.retenir = Gtk.CheckButton(label="Toujours faire ce choix (modifiable dans les préférences)")
+        self.retenir = Gtk.CheckButton()
+        self.retenir.set_child(lbl("Toujours faire ce choix (modifiable dans les préférences)", wrap=True))
         if tache.simulation:
             # Lot D2 (arbitrage utilisateur, après revue à froid) : case
             # GRISÉE en simulation — le choix ne serait de toute façon pas
@@ -662,20 +951,24 @@ class DialogueConflits(Gtk.Window):
                 "cette opération simulée seulement, pas pour les prochaines "
                 "copies réelles.")
         b.append(self.retenir)
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        an = Gtk.Button(label="Annuler l'opération")
-        an.connect("clicked", self.annuler)
-        ok = Gtk.Button(label="Continuer")
-        ok.add_css_class("suggested-action")
-        ok.connect("clicked", self.valider)
-        bb.append(an)
-        bb.append(ok)
-        b.append(bb)
-        self.set_default_widget(ok)
-        self.connect("close-request", lambda *_: (self.annuler(None), False)[1])
-        self.repondu = False
+        self.add_response("annuler", "Annuler l'opération")
+        self.add_response("continuer", "Continuer")
+        # Arbitrage utilisateur (revue R1) : Annuler par défaut — Entrée
+        # annule l'opération au lieu d'appliquer la politique radio.
+        self.set_response_appearance("annuler", Adw.ResponseAppearance.SUGGESTED)
+        self.set_default_response("annuler")
+        self.set_close_response("annuler")
+        self.connect("response", self._sur_response)
 
-    def valider(self, _b):
+    def _sur_response(self, _dlg, reponse):
+        if reponse == "continuer":
+            self.valider()
+        else:
+            self.annuler()
+
+    def valider(self, _b=None):
+        if self.repondu:
+            return
         cle = next((k for k, c in self.choix.items() if c.get_active()), "intelligent")
         diff = DIFFERENTS[self.dd_diff.get_selected()][0]
         # Lot D2 (arbitrage utilisateur, après revue à froid) : en SIMULATION,
@@ -694,76 +987,120 @@ class DialogueConflits(Gtk.Window):
             N.enregistrer_config(cfg)
         self.repondu = True
         self.tache.repondre("conflit", f"{cle}:{diff}" if cle == "intelligent" else cle)
-        self.destroy()
 
-    def annuler(self, _b):
+    def annuler(self):
         if not self.repondu:
             self.repondu = True
             self.tache.annuler()
-        self.destroy()
 
 
-class DialogueMiroir(Gtk.Window):
+class DialogueMiroir(Adw.AlertDialog):
+    """Lot R1 — migré en Adw.AlertDialog (était un Gtk.Window modal 620x460).
+
+    Contrat strictement préservé : même information (compte + liste des
+    éléments en trop), même routage via Tache.repondre (« miroir »), « Ne rien
+    supprimer » reste le bouton par défaut (suggested) et la réponse de
+    fermeture (close-response = ancien close-request) ; « Supprimer … » reste
+    destructif. Échap suit désormais la fermeture (= ne rien supprimer, défaut
+    sûr). La liste défile dans le dialogue (son extra-child est dans la zone
+    défilante native) ; le TextView passe en wrap pour satisfaire le reflow
+    360 px (avant : défilement horizontal possible)."""
+
     def __init__(self, parent, tache, q):
-        super().__init__(title="Miroir : éléments en trop", transient_for=parent, modal=True)
+        super().__init__()
         self.tache = tache
-        self.set_default_size(620, 460)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
-        b.append(lbl(f"{q['n']} élément(s) de la destination n'existent plus dans la source.", "heading", wrap=True))
-        b.append(lbl("En mode miroir, ils sont supprimés de la destination. Vérifiez la liste : "
-                     "cette suppression est définitive.", wrap=True))
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        tv = Gtk.TextView(editable=False, monospace=True, cursor_visible=False)
+        self.repondu = False
+        self.set_title("Miroir : éléments en trop")
+        self.set_heading(f"{q['n']} élément(s) de la destination n'existent plus dans la source.")
+        self.set_body("En mode miroir, ils sont supprimés de la destination. Vérifiez la liste : "
+                      "cette suppression est définitive.")
+        tv = Gtk.TextView(editable=False, monospace=True, cursor_visible=False,
+                          wrap_mode=Gtk.WrapMode.WORD_CHAR)
         liste = q.get("liste", [])
         txt = "\n".join(liste)
         if q["n"] > len(liste):
             txt += f"\n… et {q['n'] - len(liste)} autre(s)"
         tv.get_buffer().set_text(txt)
-        sw.set_child(tv)
-        b.append(sw)
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        non = Gtk.Button(label="Ne rien supprimer")
-        non.add_css_class("suggested-action")
-        non.connect("clicked", lambda *_: self.repondre("non"))
-        oui = Gtk.Button(label=f"Supprimer {q['n']} élément(s)")
-        oui.add_css_class("destructive-action")
-        oui.connect("clicked", lambda *_: self.repondre("oui"))
-        bb.append(non)
-        bb.append(oui)
-        b.append(bb)
-        self.set_default_widget(non)
-        self.repondu = False
-        self.connect("close-request", lambda *_: (self.repondre("non"), False)[1])
+        self.set_extra_child(tv)
+        self.add_response("non", "Ne rien supprimer")
+        self.add_response("oui", f"Supprimer {q['n']} élément(s)")
+        self.set_response_appearance("non", Adw.ResponseAppearance.SUGGESTED)
+        self.set_response_appearance("oui", Adw.ResponseAppearance.DESTRUCTIVE)
+        self.set_default_response("non")
+        self.set_close_response("non")
+        self.connect("response", self._sur_response)
 
-    def repondre(self, r):
+    def _sur_response(self, _dlg, r):
         if not self.repondu:
             self.repondu = True
             self.tache.repondre("miroir", r)
-        self.destroy()
 
 
-class DialogueBackups(Gtk.Window):
-    """Lot 10 — sauvegardes orphelines `.mimicopy-backup-*` dans la destination.
+class DialogueBackups(Adw.AlertDialog):
+    """Lot R2 — sauvegardes orphelines `.mimicopy-backup-*` dans la
+    destination, migré en Adw.AlertDialog (était un Gtk.Window modal
+    620 px), style maquette écran 3.
 
-    Rend impossible une action destructive ambiguë : chaque bouton indique
-    combien de fichiers seront touchés (compteurs EXHAUSTIFS du moteur,
-    pas la liste tronquée à 100 entrées — revue 10, F), le texte dit
-    lesquels sont protégés, « Ignorer » est l'action suggérée et par défaut,
-    et fermer la fenêtre (croix, Échap) équivaut à « Ignorer » — cette
-    question n'annule jamais l'opération. Le clic sur « Supprimer » n'envoie
-    RIEN au moteur : il ouvre un dialogue de confirmation séparé
-    (DialogueConfirmationSuppression, revue 10, F). Les règles de sécurité
-    sont appliquées par le moteur ; l'interface ne fait que les refléter
-    (N.actions_backups).
-    """
+    Contrat strictement préservé : mêmes informations (compteurs
+    EXHAUSTIFS du moteur pilotant les libellés, liste tronquée à 100
+    entrées avec ligne de détail par entrée), même routage vers le moteur
+    via Tache.repondre (« backups », restaurer/supprimer/ignorer),
+    « Ignorer » action suggérée ET par défaut, fermer (croix, Échap)
+    équivaut à « Ignorer » — cette question n'annule jamais l'opération —,
+    et le clic sur « Supprimer » n'envoie RIEN : il ouvre
+    DialogueConfirmationSuppression PAR-DESSUS ce dialogue, seule sa
+    confirmation envoyant « backups supprimer » via la garde « repondu »
+    de CE dialogue. Les règles de sécurité sont appliquées par le moteur ;
+    l'interface ne fait que les refléter (N.actions_backups, libellés par
+    les fonctions pures N.libelles_backups / N.pluriel, inchangées).
+
+    Choix de conception (chaque point vérifié par sonde sur backend
+    broadway headless, gtk4-broadwayd) :
+    - PAS de réponses natives d'Adw.AlertDialog : une réponse native ferme
+      automatiquement le dialogue (sonde : clic sur une réponse → signaux
+      « closed » puis « response »). Or « Supprimer » doit ouvrir la
+      confirmation sans fermer ce dialogue ni rien envoyer. Les trois
+      actions sont donc des boutons personnalisés dans l'extra-child.
+    - Rangée de boutons RESPONSIVE (CA-R4) : Adw.WrapBox (libadwaita
+      1.9) passe à la ligne quand la largeur manque (sonde : à 372 px,
+      « Supprimer » passe déjà à la ligne ; largeur minimale mesurée du
+      dialogue : 300 px ≤ 360). L'ancien alignement à droite est conservé
+      (justify = RIGHT).
+    - Échap/fermeture = « Ignorer » : AdwDialog ferme nativement sur Échap
+      (sonde : action window.close de la fenêtre interne) et émet « closed »
+      sur TOUT chemin de fermeture (croix, Échap, close()) ; le
+      gestionnaire « closed » envoie « ignorer » si aucune réponse n'a été
+      donnée. La garde « repondu » garantit exactement un envoi au moteur,
+      quel que soit le chemin.
+    - Défaut = « Ignorer » : widget par défaut du dialogue (Entrée l'active,
+      set_default_widget natif d'Adw.Dialog) ET focus initial via la
+      propriété native « focus-widget » d'Adw.Dialog (set_focus, existe
+      depuis libadwaita 1.5), déclarée dans __init__ : le dialogue donne le
+      focus à ce widget lors de sa présentation — vérifié par exécution
+      (broadway, dialogue présenté seul) : après present(),
+      b_ignorer.has_focus() est vrai et get_focus() rend le bouton.
+      Chaîne Tab mesurée par exécution (déplacement de focus natif,
+      gtk_widget_move_focus répliqué) : Ignorer → Restaurer → Supprimer →
+      rows de la liste (ListBoxRow focusables, dans l'ordre de la liste) →
+      retour à Ignorer ; Maj+Tab inverse le cycle. L'en-tête du dialogue
+      (gizmo natif invisible, sans bouton fermer) n'entre pas dans la chaîne.
+    - Acquis fix-ui préservé sous une forme adaptée : la liste défile dans
+      une ScrolledWindow à hauteur minimale de 240 px (set_min_content_height,
+      bornée à 360 px pour que les explications et les boutons restent
+      visibles), et la ligne de détail de chaque entrée est un label
+      ENVELOPPÉ (wrap) — jamais coupée, lisible à 360 px sans défilement
+      horizontal (l'ancienne version l'ellipsait sur une ligne).
+    - Confirmation PAR-DESSUS ce dialogue : present(parent=self) — sonde :
+      la fenêtre de la confirmation est transitoire pour la fenêtre de ce
+      dialogue, modale, et prend le focus ; à sa fermeture, ce dialogue
+      reste intact."""
 
     def __init__(self, parent, tache, q):
-        super().__init__(title="Sauvegardes orphelines", transient_for=parent, modal=True)
+        super().__init__()
         self.tache = tache
-        self.set_default_size(620, -1)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
+        self.repondu = False
+        self._confirmation = None
+        self.set_title("Sauvegardes orphelines")
         actions = N.actions_backups(q)
         # Libellés calculés en fonction pure (N.libelles_backups, défaut UI 3 :
         # accords en nombre « 1 sauvegarde » / « N sauvegardes »), testés sans
@@ -773,36 +1110,45 @@ class DialogueBackups(Gtk.Window):
         n_restaurer = actions["n_restaurer"]    # exhaustif (n_absentes)
         n_supprimer = actions["n_supprimer"]    # exhaustif (n_presentes)
         n_protegees = actions["n_protegees"]
-        b.append(lbl(libelles["titre"], "heading", wrap=True))
-        b.append(lbl("Ces fichiers restent d'une opération interrompue : ils contiennent "
-                     "peut-être la seule copie d'un original.", wrap=True))
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        # Défaut UI 1 : sans hauteur minimale, la ScrolledWindow ne recevait que
-        # ~47 px à la taille par défaut et la ligne de détail de chaque entrée
-        # (destination + état de sécurité) était allouée sous la coupe, jamais
-        # dessinée. 240 px rend lisibles sans manipulation les 1 à 3 premières
-        # entrées (même avec de grandes polices) ; au-delà la liste défile
-        # (scrollbar verticale).
+        self.set_heading(libelles["titre"])
+        self.set_body("Ces fichiers restent d'une opération interrompue : ils contiennent "
+                      "peut-être la seule copie d'un original.")
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.set_extra_child(b)
+        # Liste encadrée (maquette écran 3) : chaque entrée sur deux lignes,
+        # nom en chasse fixe puis ligne de détail TOUJOURS visible
+        # (destination + état de sécurité + taille + date).
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # Acquis fix-ui (défaut UI 1) préservé : sans hauteur minimale, la
+        # zone de liste était allouée sous la coupe et la ligne de détail
+        # jamais dessinée. 240 px rend lisibles sans manipulation les 1 à 3
+        # premières entrées ; au-delà la liste défile (bornée à 360 px pour
+        # garder explications et boutons visibles).
         sw.set_min_content_height(240)
-        lb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sw.set_max_content_height(360)
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        lb.add_css_class("boxed-list")
         for e in (q.get("liste") or []):
             if not isinstance(e, dict):
                 continue
             r = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            r.append(lbl(e.get("backup", "?"), ellipsize=Pango.EllipsizeMode.MIDDLE))
+            marges(r, 10)
+            r.append(lbl(e.get("backup", "?"), "cs-mono",
+                         ellipsize=Pango.EllipsizeMode.MIDDLE))
             if e.get("absente") is True:
-                etat, classe = "destination absente : restaurable", "cs-attente"
+                etat, classe = "destination absente : restaurable", "cs-restaurable"
             elif e.get("supprimable") is True:
                 etat, classe = "destination présente (fichier) : supprimable", "dim-label"
             else:
                 etat, classe = "protégée (destination non fichier ou état inconnu)", "dim-label"
             r.append(lbl(f"→ {e.get('destination', '?')} — {etat} "
                          f"({N.fmt_taille(e.get('taille'))}, {N.fmt_date(e.get('date'))})",
-                         f"caption {classe}", ellipsize=Pango.EllipsizeMode.MIDDLE))
+                         f"caption {classe}", wrap=True))
             lb.append(r)
         if total > len(q.get("liste") or []):
-            lb.append(lbl(f"… et {N.pluriel(total - len(q.get('liste') or []), 'autre')}",
-                          "dim-label"))
+            lb.append(marges(lbl(f"… et {N.pluriel(total - len(q.get('liste') or []), 'autre')}",
+                                 "dim-label"), 10))
         sw.set_child(lb)
         b.append(sw)
         # Ce que chaque action fera — et ne fera pas (compteurs exhaustifs).
@@ -812,104 +1158,101 @@ class DialogueBackups(Gtk.Window):
             b.append(lbl(libelles["supprimer"], "dim-label", wrap=True))
         if n_protegees:
             b.append(lbl(libelles["protegees"], "dim-label", wrap=True))
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        ignorer = Gtk.Button(label="Ignorer")
-        ignorer.add_css_class("suggested-action")
-        ignorer.connect("clicked", lambda *_: self.repondre("ignorer"))
-        bb.append(ignorer)
+        # Rangée de boutons responsive (CA-R4) : Adw.WrapBox empile les
+        # boutons sur plusieurs lignes quand la largeur manque.
+        wb = Adw.WrapBox()
+        wb.set_justify(Gtk.Justification.RIGHT)
+        wb.set_child_spacing(8)
+        wb.set_line_spacing(8)
+        self.b_ignorer = bouton("Ignorer", "suggested-action")
+        self.b_ignorer.connect("clicked", lambda *_: self.repondre("ignorer"))
+        wb.append(self.b_ignorer)
         if n_restaurer:
-            restaurer = Gtk.Button(label=libelles["bouton_restaurer"])
-            restaurer.connect("clicked", lambda *_: self.repondre("restaurer"))
-            bb.append(restaurer)
+            self.b_restaurer = bouton(libelles["bouton_restaurer"])
+            self.b_restaurer.connect("clicked", lambda *_: self.repondre("restaurer"))
+            wb.append(self.b_restaurer)
         if n_supprimer:
-            supprimer = Gtk.Button(label=libelles["bouton_supprimer"])
-            supprimer.add_css_class("destructive-action")
+            self.b_supprimer = bouton(libelles["bouton_supprimer"], "destructive-action")
             # Revue 10 (F) : le clic n'envoie rien — il ouvre la confirmation.
-            supprimer.connect("clicked", lambda *_: self.confirmer_suppression(n_supprimer))
-            bb.append(supprimer)
-        b.append(bb)
-        self.set_default_widget(ignorer)
-        self.repondu = False
-        self.connect("close-request", lambda *_: (self.repondre("ignorer"), False)[1])
-        # Échap = ignorer (fermer_sur_echap détruirait sans répondre : le
-        # moteur attendrait indéfiniment sa réponse).
-        def touche(_c, key, _code, _state):
-            if key == Gdk.KEY_Escape:
-                self.repondre("ignorer")
-                return True
-            return False
-        cle = Gtk.EventControllerKey()
-        cle.connect("key-pressed", touche)
-        self.add_controller(cle)
+            self.b_supprimer.connect("clicked", lambda *_: self.confirmer_suppression(n_supprimer))
+            wb.append(self.b_supprimer)
+        b.append(wb)
+        # Fermeture (croix, Échap — natifs AdwDialog) = « Ignorer » : le
+        # signal « closed » couvre tous les chemins de fermeture.
+        self.connect("closed", self._sur_closed)
+        # Défaut = « Ignorer » : widget par défaut (Entrée) + focus initial
+        # via la propriété native « focus-widget » d'Adw.Dialog (set_focus,
+        # libadwaita ≥ 1.5) : déclarée ici, le dialogue focusse ce widget à
+        # sa présentation (vérifié par exécution sur broadway).
+        self.set_default_widget(self.b_ignorer)
+        self.set_focus(self.b_ignorer)
+
+    def _sur_closed(self, *_):
+        """Échap / croix / fermeture : équivaut à « Ignorer » — rien d'autre
+        n'est envoyé. Si une réponse a déjà été donnée (garde « repondu »,
+        y compris via la confirmation de suppression), ne rien faire."""
+        if not self.repondu:
+            self.repondu = True
+            self.tache.repondre("backups", "ignorer")
 
     def confirmer_suppression(self, n_supprimer):
-        """Revue 10 (F) : ouvre le dialogue de confirmation séparé ; seule sa
-        confirmation enverra « backups supprimer » au moteur."""
-        DialogueConfirmationSuppression(self, n_supprimer).present()
+        """Revue 10 (F) : ouvre le dialogue de confirmation séparé
+        PAR-DESSUS ce dialogue (present(parent=self)) ; seule sa
+        confirmation enverra « backups supprimer » au moteur, via la garde
+        « repondu » de ce dialogue. Garde anti-double : une confirmation
+        déjà ouverte n'en ouvre pas une seconde."""
+        if self._confirmation is not None:
+            return
+        d = DialogueConfirmationSuppression(self, n_supprimer)
+        self._confirmation = d
+        d.connect("closed", lambda *_: setattr(self, "_confirmation", None))
+        d.present(self)
 
     def repondre(self, r):
         if not self.repondu:
             self.repondu = True
             self.tache.repondre("backups", r)
-        self.destroy()
+        self.close()
 
 
-class DialogueConfirmationSuppression(Gtk.Window):
-    """Lot 10 (revue 10, F) — confirmation séparée avant toute suppression.
+class DialogueConfirmationSuppression(Adw.AlertDialog):
+    """Lot 10 (revue 10, F) — confirmation séparée avant toute suppression,
+    migrée en Adw.AlertDialog au lot R1 (était un Gtk.Window modal).
 
-    Le clic sur « Supprimer » du DialogueBackups n'envoie rien au moteur :
-    seule la confirmation de CE dialogue envoie « backups supprimer ».
-    Libellé avec le compte EXHAUSTIF (pas la liste tronquée). Bouton par
-    défaut = Annuler (suggested-action) ; Échap/fermeture = annuler (retour
-    au dialogue principal, aucune réponse envoyée — le moteur attend toujours
-    sa réponse à la question « backups »).
-    """
+    Contrat strictement préservé : le clic sur « Supprimer » du
+    DialogueBackups n'envoie rien au moteur ; seule la confirmation de CE
+    dialogue envoie « backups supprimer » (via la garde « repondu » du
+    dialogue parent). Libellés calculés par la fonction pure
+    N.libelles_confirmation_suppression (inchangée). Bouton par défaut =
+    Annuler (suggested) ; Échap/fermeture = annuler (close-response) : aucune
+    réponse envoyée, le moteur attend toujours sa réponse à la question
+    « backups ». Titre « Confirmation » (accord maquette écran 4 — et
+    cohérent avec la branche fix-ui en attente de fusion)."""
 
     def __init__(self, parent, n_supprimer):
-        # Défaut UI 4 : « Confirmer la suppression » était tronqué (« Confirmer
-        # la sup… ») dans la barre de titre à la largeur par défaut — titre
-        # raccourci, la question complète reste portée par le titre du dialogue.
-        super().__init__(title="Confirmation", transient_for=parent, modal=True)
+        super().__init__()
         self.parent_dialogue = parent
-        self.set_default_size(480, -1)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
-        # Libellés calculés en fonction pure (N.libelles_confirmation_suppression,
-        # revue 10b M4) — testés sans GTK dans tests/test_noyau.py.
         libelles = N.libelles_confirmation_suppression(n_supprimer)
-        b.append(lbl(libelles["titre"], "heading", wrap=True))
-        b.append(lbl("Cette action est IRRÉVERSIBLE. Seules les sauvegardes dont la "
-                     "destination existe en fichier régulier seront supprimées ; celles dont "
-                     "la destination est absente (seule copie de l'original) ou non fichier "
-                     "(dossier, lien…) sont conservées par le moteur, quoi qu'il arrive.",
-                     wrap=True))
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        annuler = Gtk.Button(label=libelles["bouton_annuler"])
-        annuler.add_css_class("suggested-action")
-        annuler.connect("clicked", lambda *_: self.destroy())
-        bb.append(annuler)
-        confirmer = Gtk.Button(label=libelles["bouton_confirmer"])
-        confirmer.add_css_class("destructive-action")
-        confirmer.connect("clicked", self.confirmer)
-        bb.append(confirmer)
-        b.append(bb)
-        self.set_default_widget(annuler)
-        self.connect("close-request", lambda *_: (self.destroy(), False)[1])
+        self.set_title("Confirmation")
+        self.set_heading(libelles["titre"])
+        self.set_body("Cette action est IRRÉVERSIBLE. Seules les sauvegardes dont la "
+                      "destination existe en fichier régulier seront supprimées ; celles dont "
+                      "la destination est absente (seule copie de l'original) ou non fichier "
+                      "(dossier, lien…) sont conservées par le moteur, quoi qu'il arrive.")
+        self.add_response("annuler", libelles["bouton_annuler"])
+        self.add_response("supprimer", libelles["bouton_confirmer"])
+        self.set_response_appearance("annuler", Adw.ResponseAppearance.SUGGESTED)
+        self.set_response_appearance("supprimer", Adw.ResponseAppearance.DESTRUCTIVE)
+        self.set_default_response("annuler")
+        self.set_close_response("annuler")
+        self.connect("response", self._sur_response)
 
-        def touche(_c, key, _code, _state):
-            if key == Gdk.KEY_Escape:
-                self.destroy()
-                return True
-            return False
-        cle = Gtk.EventControllerKey()
-        cle.connect("key-pressed", touche)
-        self.add_controller(cle)
-
-    def confirmer(self, _b):
-        # Passe par le dialogue parent : sa garde « repondu » empêche toute
-        # double réponse si le dialogue principal a déjà été fermé entre-temps.
-        self.parent_dialogue.repondre("supprimer")
-        self.destroy()
+    def _sur_response(self, _dlg, reponse):
+        if reponse == "supprimer":
+            # Passe par le dialogue parent : sa garde « repondu » empêche toute
+            # double réponse si le dialogue principal a déjà été fermé entre-temps.
+            self.parent_dialogue.repondre("supprimer")
+        # « annuler » (bouton, Échap, fermeture) : rien à envoyer.
 
 
 # --------------------------------------------------------------- coller --
@@ -917,7 +1260,17 @@ class DialogueConfirmationSuppression(Gtk.Window):
 class FenetreColler(Gtk.ApplicationWindow):
     """Lit les fichiers copiés (Ctrl+C) ou coupés (Ctrl+X) dans Fichiers et les
     colle avec vérification. Le presse-papiers n'est lisible que par une
-    fenêtre active : c'est pour cela que cette fenêtre s'ouvre."""
+    fenêtre active : c'est pour cela que cette fenêtre s'ouvre.
+
+    Lot R2 — chrome au style Adw coherent avec le reste de l'application
+    (outiller_fenetre : Adw.ToolbarView + Adw.HeaderBar native, comme Notes
+    et Licence au lot R1) ; actions et routage STRICTEMENT inchangés
+    (lecture du presse-papiers au « map », radio Copier/Déplacer, destinations
+    favorites, « Choisir un dossier… », lancer() → app.ajouter(N.Tache)).
+    Contenu dans une ScrolledWindow sans défilement horizontal et libellés
+    de favoris ellipsés (infobulle = chemin complet) pour le reflow 360 px
+    (CA-R4). Échap ferme la fenêtre (cohérent avec les fenêtres du lot R1 ;
+    aucune réponse moteur n'est en jeu ici)."""
 
     def __init__(self, app, dest=None):
         super().__init__(application=app, title="Coller avec Mimicopy")
@@ -925,8 +1278,12 @@ class FenetreColler(Gtk.ApplicationWindow):
         self.dest = dest
         self.chemins = []
         self.set_default_size(520, -1)
+        vue = outiller_fenetre(self, "Coller")
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        vue.set_content(sw)
         b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12))
-        self.set_child(b)
+        sw.set_child(b)
         self.l_info = lbl("Lecture du presse-papiers…", "heading", wrap=True)
         b.append(self.l_info)
         self.l_liste = lbl("", "dim-label", wrap=True)
@@ -950,13 +1307,18 @@ class FenetreColler(Gtk.ApplicationWindow):
         b.append(lbl("Vers :", "dim-label"))
         self.boite_dest = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3)
         for fav in N.charger_config()["favoris"]:
-            bt = Gtk.Button(label=os.path.basename(fav.rstrip("/")) or fav, tooltip_text=fav)
+            # Libellé ellipsé (infobulle = chemin complet) : un nom de
+            # favori long ne doit pas imposer sa largeur (reflow 360 px).
+            bt = Gtk.Button(tooltip_text=fav)
+            bt.set_child(lbl(os.path.basename(fav.rstrip("/")) or fav,
+                             ellipsize=Pango.EllipsizeMode.END))
             bt.connect("clicked", lambda _b, d=fav: self.lancer(d))
             self.boite_dest.append(bt)
         autre = Gtk.Button(label="Choisir un dossier…")
         autre.connect("clicked", lambda *_: choisir_dossier(self, "Coller vers…", self.lancer))
         self.boite_dest.append(autre)
         b.append(self.boite_dest)
+        fermer_sur_echap(self)
         self.connect("map", lambda *_: GLib.timeout_add(150, self.lire))
 
     def lire(self):
@@ -1026,43 +1388,72 @@ class Ligne(GObject.Object):
 
 
 class FenetreHistorique(Gtk.ApplicationWindow):
+    """Historique des opérations : liste à gauche, détail à droite.
+
+    Lot R3 — style Adw : chrome outiller_fenetre (ToolbarView + HeaderBar
+    native), liste des opérations en liste encadrée (boxed-list), actions du
+    détail dans un Adw.WrapBox (reflow 360 px, CA-R4). Disposition responsive
+    native (Adw.WrapBox + largeurs minimales des deux volets) : liste et
+    détail côte à côte au-delà de ~632 px de contenu, empilés en dessous —
+    remplace le Gtk.Paned horizontal, dont la somme des largeurs minimales
+    des deux volets rendait le reflow 360 px impossible (la poignée de
+    redimensionnement est perdue : écart de forme signalé dans le rapport du
+    lot). Échap ferme la fenêtre (cohérence clavier R1/R2).
+
+    TOUTES les actions existantes sont préservées (prouvées par exécution —
+    tests/test_refonte_r3.py) : actualiser, « Vérifier un dossier… », filtre
+    « Tous les fichiers / Seulement les problèmes », ouvrir la destination,
+    recopier les échecs, reprendre, revérifier, exporter (CSV), supprimer de
+    l'historique.
+    """
+
     def __init__(self, app):
         super().__init__(application=app, title="Historique — Mimicopy")
         self.app = app
         self.set_default_size(1000, 640)
         self.hist = None
-        paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=340)
-        self.set_child(paned)
+        vue = outiller_fenetre(self, "Historique")
+        colonnes = Adw.WrapBox()
+        colonnes.set_child_spacing(12)
+        colonnes.set_line_spacing(12)
+        marges(colonnes, 12)
+        vue.set_content(colonnes)
 
-        gauche = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        barre = marges(Gtk.Box(spacing=6), 8)
+        gauche = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True, vexpand=True)
+        gauche.set_size_request(300, -1)
+        barre = Gtk.Box(spacing=6)
         maj = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Actualiser")
         maj.connect("clicked", lambda *_: self.charger())
         barre.append(maj)
-        verif = Gtk.Button(label="Vérifier un dossier…", tooltip_text="Recalcule les empreintes enregistrées "
-                                                                      "pour détecter une corruption")
+        verif = bouton("Vérifier un dossier…")
+        verif.set_tooltip_text("Recalcule les empreintes enregistrées pour détecter une corruption")
         verif.connect("clicked", lambda *_: choisir_dossier(
             self, "Vérifier l'intégrité d'un dossier", lambda p: app.ajouter(N.Tache("verifier", [p]))))
         barre.append(verif)
         gauche.append(barre)
-        sw = Gtk.ScrolledWindow(vexpand=True)
+        defilement = Gtk.ScrolledWindow(vexpand=True)
+        defilement.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.lb = Gtk.ListBox()
+        self.lb.add_css_class("boxed-list")
         self.lb.connect("row-selected", self.selection)
-        sw.set_child(self.lb)
-        gauche.append(sw)
-        paned.set_start_child(gauche)
+        defilement.set_child(self.lb)
+        gauche.append(defilement)
+        colonnes.append(gauche)
 
-        droite = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), 14)
-        self.l_titre = lbl("Choisissez une opération à gauche.", "cs-titre", wrap=True)
+        droite = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True, vexpand=True)
+        droite.set_size_request(320, -1)
+        self.l_titre = lbl("Choisissez une opération à gauche.", "heading", wrap=True)
         self.l_resume = lbl("", wrap=True, selectable=True)
         droite.append(self.l_titre)
         droite.append(self.l_resume)
-        self.actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6)
+        self.actions = Adw.WrapBox()
+        self.actions.set_child_spacing(8)
+        self.actions.set_line_spacing(8)
         self.boutons = {}
         for cle, texte in (("ouvrir", "Ouvrir la destination"), ("recopier", "Recopier les échecs"),
                            ("reprendre", "Reprendre"), ("reverifier", "Revérifier"),
                            ("csv", "Exporter (CSV)"), ("supprimer", "Supprimer de l'historique")):
-            bt = Gtk.Button(label=texte)
+            bt = bouton(texte)
             bt.connect("clicked", self.action, cle)
             self.boutons[cle] = bt
             self.actions.append(bt)
@@ -1088,10 +1479,12 @@ class FenetreHistorique(Gtk.ApplicationWindow):
             col.set_expand(expand)
             col.set_resizable(True)
             cv.append_column(col)
-        swf = Gtk.ScrolledWindow(vexpand=True)
-        swf.set_child(cv)
-        droite.append(swf)
-        paned.set_end_child(droite)
+        defilement_fichiers = Gtk.ScrolledWindow(vexpand=True)
+        defilement_fichiers.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        defilement_fichiers.set_child(cv)
+        droite.append(defilement_fichiers)
+        colonnes.append(droite)
+        fermer_sur_echap(self)
         self.charger()
 
     @staticmethod
@@ -1213,15 +1606,35 @@ class FenetreHistorique(Gtk.ApplicationWindow):
 # ----------------------------------------------------------- préférences --
 
 class FenetrePreferences(Gtk.ApplicationWindow):
+    """Réglages de Mimicopy.
+
+    Lot R3 — style Adw : chrome outiller_fenetre (ToolbarView + HeaderBar
+    native), réglages en Adw.PreferencesGroup / Adw.ActionRow / Adw.ComboRow
+    (listes encadrées natives). Échap ferme la fenêtre (cohérence clavier
+    R1/R2).
+
+    TOUTES les actions et la validation sont préservées (prouvées par
+    exécution — tests/test_refonte_r3.py) : chaque réglage écrit sa clé via
+    maj() → N.enregistrer_config et la validation reste celle de
+    N.charger_config (BORNES/CHOIX dans cs_noyau, intouché) ; interrupteurs
+    (dont l'autostart de l'icône), nombres bornés, listes de choix, motifs
+    d'exclusion, destinations favorites (ajouter / monter / descendre /
+    retirer), ouverture du dossier de l'historique, À propos.
+    """
+
     def __init__(self, app):
         super().__init__(application=app, title="Préférences — Mimicopy")
         self.app = app
         self.set_default_size(620, 720)
         self.cfg = N.charger_config()
-        sw = Gtk.ScrolledWindow()
-        self.set_child(sw)
-        self.b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), 20)
-        sw.set_child(self.b)
+        self.reglages = {}  # cle -> widget de réglage (tests et code)
+        vue = outiller_fenetre(self, "Préférences")
+        defilement = Gtk.ScrolledWindow()
+        defilement.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        vue.set_content(defilement)
+        self.b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18), 18)
+        defilement.set_child(self.b)
+        self.groupe = None
         c = self.cfg
 
         self.section("Vérification")
@@ -1237,10 +1650,10 @@ class FenetrePreferences(Gtk.ApplicationWindow):
         self.dropdown("En mode « Analyser », fichiers vraiment différents", "conflit_different", DIFFERENTS)
 
         self.section("Fichiers ignorés")
-        e = Gtk.Entry(text=", ".join(c["exclusions"]), hexpand=True)
-        e.connect("changed", lambda w: self.maj("exclusions", [x.strip() for x in w.get_text().split(",") if x.strip()]))
-        self.b.append(e)
-        self.b.append(lbl("Noms séparés par des virgules ; * et ? sont permis (ex. *.tmp).", "dim-label caption", wrap=True))
+        self.entree("Motifs d'exclusion", "exclusions",
+                    "Noms séparés par des virgules ; * et ? sont permis (ex. *.tmp).",
+                    ", ".join(c["exclusions"]),
+                    lambda texte: [x.strip() for x in texte.split(",") if x.strip()])
 
         self.section("Performances et réseau")
         self.nombre("Fichiers en parallèle (0 = automatique)", "fils", 0, 16)
@@ -1248,12 +1661,8 @@ class FenetrePreferences(Gtk.ApplicationWindow):
         self.nombre("Attente d'une reconnexion (minutes)", "attente_reseau", 0, 240, facteur=60)
 
         self.section("Destinations favorites")
-        self.lb_fav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        self.lb_fav.add_css_class("boxed-list")
-        self.b.append(self.lb_fav)
-        ajout = Gtk.Button(label="Ajouter un dossier…", halign=Gtk.Align.START)
-        ajout.connect("clicked", lambda *_: choisir_dossier(self, "Ajouter une destination favorite", self.ajouter_favori))
-        self.b.append(ajout)
+        self.groupe_fav = self.groupe
+        self._rangees_fav = []
         self.remplir_favoris()
 
         self.section("Intégration")
@@ -1269,32 +1678,33 @@ class FenetrePreferences(Gtk.ApplicationWindow):
 
         self.section("Historique")
         self.nombre("Conservation (jours, 0 = toujours)", "historique_jours", 0, 3650)
-        ho = Gtk.Button(label="Ouvrir le dossier de l'historique", halign=Gtk.Align.START)
-        ho.connect("clicked", lambda *_: (os.makedirs(N.HISTORIQUE, exist_ok=True), ouvrir(N.HISTORIQUE)))
-        self.b.append(ho)
-        ap = Gtk.Button(label="À propos de Mimicopy", halign=Gtk.Align.START, margin_top=16)
-        ap.connect("clicked", lambda *_: self.app.afficher_a_propos(self))
-        self.b.append(ap)
+        ho = Adw.ActionRow(title="Ouvrir le dossier de l'historique", activatable=True)
+        ho.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        ho.connect("activated", lambda *_: (os.makedirs(N.HISTORIQUE, exist_ok=True), ouvrir(N.HISTORIQUE)))
+        self.groupe.add(ho)
+        ap = Adw.ActionRow(title="À propos de Mimicopy", activatable=True)
+        ap.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        ap.connect("activated", lambda *_: self.app.afficher_a_propos(self))
+        self.groupe.add(ap)
+        fermer_sur_echap(self)
 
     def maj(self, cle, valeur):
         self.cfg[cle] = valeur
         N.enregistrer_config(self.cfg)
 
     def section(self, titre):
-        l = lbl(titre, "heading")
-        l.set_margin_top(10)
-        self.b.append(l)
+        self.groupe = Adw.PreferencesGroup(title=titre)
+        self.b.append(self.groupe)
 
     def ligne(self, texte, widget, aide=None):
-        r = Gtk.Box(spacing=12)
-        t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        t.append(lbl(texte, wrap=True))
+        """Rangée Adw.ActionRow : titre (+ sous-titre d'aide), widget en suffixe."""
+        r = Adw.ActionRow(title=texte)
         if aide:
-            t.append(lbl(aide, "dim-label caption", wrap=True))
-        r.append(t)
+            r.set_subtitle(aide)
         widget.set_valign(Gtk.Align.CENTER)
-        r.append(widget)
-        self.b.append(r)
+        r.add_suffix(widget)
+        self.groupe.add(r)
+        return r
 
     def interrupteur(self, texte, cle, aide=None, rappel=None):
         s = Gtk.Switch(active=bool(self.cfg[cle]))
@@ -1305,42 +1715,65 @@ class FenetrePreferences(Gtk.ApplicationWindow):
                 rappel(w.get_active())
 
         s.connect("notify::active", change)
-        self.ligne(texte, s, aide)
+        r = self.ligne(texte, s, aide)
+        r.set_activatable_widget(s)
+        self.reglages[cle] = s
 
     def nombre(self, texte, cle, mini, maxi, facteur=1):
         s = Gtk.SpinButton.new_with_range(mini, maxi, 1)
         s.set_value(int(self.cfg[cle]) // facteur)
         s.connect("value-changed", lambda w: self.maj(cle, w.get_value_as_int() * facteur))
         self.ligne(texte, s)
+        self.reglages[cle] = s
 
     def dropdown(self, texte, cle, options):
-        dd = Gtk.DropDown.new_from_strings([o[1] for o in options])
+        """Liste de choix en Adw.ComboRow (rangée native des préférences)."""
+        r = Adw.ComboRow(title=texte)
+        r.set_model(Gtk.StringList.new([o[1] for o in options]))
         cles = [o[0] for o in options]
         if self.cfg[cle] in cles:
-            dd.set_selected(cles.index(self.cfg[cle]))
-        dd.connect("notify::selected", lambda w, _p: self.maj(cle, cles[w.get_selected()]))
-        self.ligne(texte, dd)
+            r.set_selected(cles.index(self.cfg[cle]))
+        r.connect("notify::selected", lambda w, _p: self.maj(cle, cles[w.get_selected()]))
+        self.groupe.add(r)
+        self.reglages[cle] = r
+
+    def entree(self, texte, cle, aide, valeur, conversion):
+        e = Gtk.Entry(text=valeur, hexpand=True)
+        e.set_width_chars(24)
+        e.connect("changed", lambda w: self.maj(cle, conversion(w.get_text())))
+        self.ligne(texte, e, aide)
+        self.reglages[cle] = e
 
     def remplir_favoris(self):
-        self.lb_fav.remove_all()
+        for r in self._rangees_fav:
+            self.groupe_fav.remove(r)
+        self._rangees_fav = []
         if not self.cfg["favoris"]:
-            self.lb_fav.append(marges(lbl("Aucune. Elles apparaîtront dans le clic droit et dans le menu de l'icône.",
-                                          "dim-label", wrap=True), 8))
+            r = Adw.ActionRow(title="Aucune destination favorite",
+                              subtitle="Elles apparaîtront dans le clic droit et dans le menu de l'icône.")
+            r.set_sensitive(False)
+            self.groupe_fav.add(r)
+            self._rangees_fav.append(r)
         for f in self.cfg["favoris"]:
-            r = marges(Gtk.Box(spacing=8), 6)
-            r.append(lbl(f, ellipsize=Pango.EllipsizeMode.MIDDLE))
-            r.get_first_child().set_hexpand(True)
+            r = Adw.ActionRow(title=f)
+            r.set_tooltip_text(f)
             for icone, aide, delta in (("go-up-symbolic", "Monter", -1), ("go-down-symbolic", "Descendre", 1)):
-                bt = Gtk.Button(icon_name=icone, tooltip_text=aide)
+                bt = Gtk.Button(icon_name=icone, tooltip_text=aide, valign=Gtk.Align.CENTER)
                 bt.add_css_class("flat")
                 bt.connect("clicked", lambda _b, f=f, d=delta: self.bouger_favori(f, d))
-                r.append(bt)
-            sup = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Retirer")
+                r.add_suffix(bt)
+            sup = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Retirer", valign=Gtk.Align.CENTER)
             sup.add_css_class("flat")
             sup.connect("clicked", lambda _b, f=f: (self.cfg["favoris"].remove(f), self.maj("favoris", self.cfg["favoris"]),
                                                     self.remplir_favoris()))
-            r.append(sup)
-            self.lb_fav.append(r)
+            r.add_suffix(sup)
+            self.groupe_fav.add(r)
+            self._rangees_fav.append(r)
+        ajout = Adw.ActionRow(title="Ajouter un dossier…", activatable=True)
+        ajout.add_suffix(Gtk.Image.new_from_icon_name("list-add-symbolic"))
+        ajout.connect("activated", lambda *_: choisir_dossier(self, "Ajouter une destination favorite", self.ajouter_favori))
+        self.groupe_fav.add(ajout)
+        self._rangees_fav.append(ajout)
 
     def ajouter_favori(self, p):
         if p not in self.cfg["favoris"]:
@@ -1379,38 +1812,53 @@ class FenetreNotesVersion(Gtk.ApplicationWindow):
     """Évolutions version par version, de la plus récente à la plus ancienne,
     avec la version installée mise en évidence. Le contenu vient de
     CHANGELOG.md (installé à côté de cs_app.py, lu par cs_noyau) ; s'il
-    est absent ou illisible, un message sobre est affiché. Aucune couleur en
-    dur : les classes CSS existantes suivent le thème clair/sombre."""
+    est absent ou illisible, un message sobre est affiché.
 
-    def __init__(self, app):
+    Lot R1 — style cible (maquette écran 6) : chrome Adw.ToolbarView +
+    Adw.HeaderBar ; fenêtre TRANSITOIRE (GTK n'y affiche alors que le bouton
+    fermer natif, vérifié par sonde) mais NON modale — la fenêtre principale
+    reste utilisable pendant la consultation, comme avant. Sections en cartes
+    (classe native .card d'Adwaita, rayon 12 px), pastille « Version
+    installée » sur la version courante (couleurs nommées du thème, contraste
+    mesuré WCAG AA). Rubriques (« Corrections »…) en sous-titres ;
+    chaque ligne du contenu devient un label enveloppé (puces « • »
+    conservées), ce qui suit la maquette et garantit le reflow à 360 px sans
+    défilement horizontal."""
+
+    def __init__(self, app, parent=None):
         super().__init__(application=app, title="Nouveautés — Mimicopy")
+        if parent is not None:
+            self.set_transient_for(parent)
         self.set_default_size(580, 640)
+        vue = outiller_fenetre(self, "Nouveautés")
         sw = Gtk.ScrolledWindow()
-        self.set_child(sw)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16), 20)
+        vue.set_content(sw)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14), 18)
         sw.set_child(b)
         notes = N.charger_notes_version()
         if not notes:
             b.append(lbl("Les nouveautés sont indisponibles : le fichier "
                          "CHANGELOG.md est absent ou illisible.", "dim-label", wrap=True))
         for n in notes:
+            carte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            carte.add_css_class("card")
             section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            if n["courante"]:
-                # cadre sobre qui suit le thème (border en currentColor)
-                section.add_css_class("cs-carte")
+            section.add_css_class("cs-carte-contenu")
+            carte.append(section)
             tete = Gtk.Box(spacing=10)
             tete.append(lbl(n["titre"], "heading"))
             if n["courante"]:
-                badge = lbl("Version installée", "dim-label caption")
-                badge.set_valign(Gtk.Align.CENTER)
-                tete.append(badge)
+                pastille = lbl("Version installée", "cs-pastille")
+                pastille.set_valign(Gtk.Align.CENTER)
+                tete.append(pastille)
             section.append(tete)
             for rubrique, texte in n["rubriques"]:
                 if rubrique:
                     section.append(lbl(rubrique, "caption-heading"))
-                if texte:
-                    section.append(lbl(texte, wrap=True, selectable=True))
-            b.append(section)
+                for ligne in texte.split("\n"):
+                    if ligne.strip():
+                        section.append(lbl(ligne, wrap=True, selectable=True))
+            b.append(carte)
         # Clavier : Échap ferme la fenêtre (les labels sélectionnables se
         # parcourent au Tab et le défilement se fait aux flèches).
         fermer_sur_echap(self)
@@ -1419,81 +1867,144 @@ class FenetreNotesVersion(Gtk.ApplicationWindow):
 class FenetreLicence(Gtk.ApplicationWindow):
     """Texte complet de la licence (fichier LICENSE installé à côté de
     cs_app.py, lu par cs_noyau) ; repli sobre s'il est absent ou illisible.
-    Même pattern que FenetreNotesVersion : défilement, texte sélectionnable,
-    Échap, aucune couleur en dur."""
+
+    Lot R1 — même chrome que Notes de version (Adw.ToolbarView +
+    Adw.HeaderBar, fenêtre transitoire non modale : bouton fermer natif
+    seul), texte dans une carte .card. Échap ferme, texte sélectionnable,
+    aucune couleur en dur."""
 
     def __init__(self, app, parent=None):
         super().__init__(application=app, title="Licence — Mimicopy")
         if parent is not None:
             self.set_transient_for(parent)
         self.set_default_size(580, 640)
+        vue = outiller_fenetre(self, "Licence")
         sw = Gtk.ScrolledWindow()
-        self.set_child(sw)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 20)
+        vue.set_content(sw)
+        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 18)
         sw.set_child(b)
+        carte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        carte.add_css_class("card")
+        contenu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        contenu.add_css_class("cs-carte-contenu")
+        carte.append(contenu)
+        b.append(carte)
         texte = N.charger_licence()
         if texte:
-            b.append(lbl(texte, wrap=True, selectable=True))
+            contenu.append(lbl(texte, wrap=True, selectable=True))
         else:
-            b.append(lbl("Le texte de la licence est indisponible : le fichier "
-                         "LICENSE est absent ou illisible.", "dim-label", wrap=True))
+            contenu.append(lbl("Le texte de la licence est indisponible : le fichier "
+                               "LICENSE est absent ou illisible.", "dim-label", wrap=True))
         fermer_sur_echap(self)
 
 
-class FenetreAPropos(Gtk.ApplicationWindow):
-    """À propos : version installée et accès aux notes de version."""
+class FenetreAPropos:
+    """Lot R1 — « À propos » migré en Adw.AboutDialog (maquette écran 5 ;
+    était un Gtk.ApplicationWindow modal). AdwAboutDialog est un type FINAL
+    (non dérivable) : cette classe enveloppe le dialogue au lieu d'en hériter.
+
+    Contrat préservé : nom, version (cs_noyau.version_affichee), description, licence
+    MIT (portée par la ligne copyright, comme sur la maquette), développeur ;
+    accès conservé à « Voir les nouveautés » (ouvre FenetreNotesVersion) et
+    « Licence » (ouvre FenetreLicence) via les liens natifs du dialogue : le
+    signal activate-link intercepte nos URI internes (domaine .invalid,
+    réservé — jamais résolu) et renvoie True pour empêcher l'ouverture du
+    navigateur. En activant un lien interne le dialogue se ferme d'abord :
+    une fenêtre ouverte derrière un dialogue modal serait sinon inaccessible.
+
+    Focus initial sur l'action par défaut « Voir les nouveautés » (acquis du
+    lot fix-ui : Entrée active l'action par défaut) — les liens du
+    AboutDialog sont des rangées internes (AdwLinkRow) créées à la
+    présentation ; focus_action_defaut() les retrouve par leur libellé."""
+
+    LIEN_NOUVEAUTES = "https://mimicopy.invalid/nouveautes"
+    LIEN_LICENCE = "https://mimicopy.invalid/licence"
+    TEXTE_NOUVEAUTES = "Voir les nouveautés"
+    TEXTE_LICENCE = "Licence"
 
     def __init__(self, app, parent=None):
-        super().__init__(application=app, title="À propos de Mimicopy")
-        if parent is not None:
-            self.set_transient_for(parent)
-            self.set_modal(True)
-        self.set_default_size(440, -1)
-        b = marges(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), 24)
-        self.set_child(b)
-        tete = Gtk.Box(spacing=14)
-        image = None
-        if os.path.exists(N.LOGO):
-            try:
-                image = Gtk.Image.new_from_file(N.LOGO)
-            except GLib.Error:
-                image = None
-        if image is None:
-            image = Gtk.Image.new_from_icon_name(ICONE)
-        image.set_pixel_size(64)
-        tete.append(image)
-        texte = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                        valign=Gtk.Align.CENTER)
-        texte.append(lbl("Mimicopy", "cs-titre"))
-        texte.append(lbl(f"Version {N.version_affichee()}", "dim-label", selectable=True))
-        tete.append(texte)
-        b.append(tete)
-        b.append(lbl("Copies et déplacements vérifiés par empreinte : file d'attente, "
+        self.app = app
+        self.fenetre_parent = parent
+        self.dialogue = Adw.AboutDialog(
+            application_name="Mimicopy",
+            application_icon=ICONE,
+            version=N.version_affichee(),
+            comments="Copies et déplacements vérifiés par empreinte : file d'attente, "
                      "reprise des copies interrompues, revérification et historique.",
-                     wrap=True))
-        b.append(lbl("Licence MIT", "dim-label caption"))
-        bb = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        licence = Gtk.Button(label="Licence")
-        licence.connect("clicked", lambda *_: FenetreLicence(app, self).present())
-        bb.append(licence)
-        nouveautes = Gtk.Button(label="Voir les nouveautés")
-        nouveautes.connect("clicked", lambda *_: app.afficher_notes_version())
-        bb.append(nouveautes)
-        fermer = Gtk.Button(label="Fermer")
-        fermer.connect("clicked", lambda *_: self.destroy())
-        bb.append(fermer)
-        b.append(bb)
-        self.set_default_widget(nouveautes)
-        # Défaut UI 5 : le focus clavier initial allait au premier bouton
-        # (« Licence ») alors que Entrée active le bouton par défaut. Donner le
-        # focus initial au bouton par défaut pour que Entrée agisse dessus.
-        self.set_focus(nouveautes)
-        fermer_sur_echap(self)
+            copyright="© 2026 flo-roule — Licence MIT",
+            developer_name="flo-roule",
+        )
+        self.dialogue.add_link(self.TEXTE_NOUVEAUTES, self.LIEN_NOUVEAUTES)
+        self.dialogue.add_link(self.TEXTE_LICENCE, self.LIEN_LICENCE)
+        self.dialogue.connect("activate-link", self._sur_lien)
+
+    def present(self, parent):
+        self.dialogue.present(parent)
+
+    def _sur_lien(self, _dlg, uri):
+        # On ouvre la cible AVANT de fermer le dialogue : en one-shot CLI
+        # (sans fenêtre parente) la fermeture libère le hold qui maintient
+        # l'application en vie — la fenêtre cible doit exister avant.
+        if uri == self.LIEN_NOUVEAUTES:
+            self.app.afficher_notes_version(self.fenetre_parent)
+            self.dialogue.close()
+            return True
+        if uri == self.LIEN_LICENCE:
+            FenetreLicence(self.app, self.fenetre_parent).present()
+            self.dialogue.close()
+            return True
+        return False  # autre URI : comportement natif (ouverture externe)
+
+    def focus_action_defaut(self):
+        """Acquis fix-ui (ne pas régresser) : donne le focus initial à
+        l'action par défaut « Voir les nouveautés » pour que Entrée
+        l'active. Les rangées de liens sont créées à la présentation :
+        quelques nouvelles tentatives espacées suffisent."""
+        def tenter(restants):
+            rangee = self._rangee_lien(self.TEXTE_NOUVEAUTES)
+            if rangee is not None:
+                rangee.grab_focus()
+                return False
+            if restants > 0:
+                GLib.timeout_add(60, tenter, restants - 1)
+            return False
+        GLib.idle_add(tenter, 20)
+
+    def _rangee_lien(self, texte):
+        """Rangée de lien interne (AdwLinkRow) portant `texte`, ou None."""
+        pile = [self.dialogue]
+        while pile:
+            w = pile.pop()
+            if type(w).__name__ == "AdwLinkRow" and self._contient_libelle(w, texte):
+                return w
+            c = w.get_first_child()
+            while c:
+                pile.append(c)
+                c = c.get_next_sibling()
+        return None
+
+    @staticmethod
+    def _contient_libelle(w, texte):
+        pile = [w]
+        while pile:
+            x = pile.pop()
+            get_label = getattr(x, "get_label", None)
+            if get_label is not None and get_label() == texte:
+                return True
+            c = x.get_first_child()
+            while c:
+                pile.append(c)
+                c = c.get_next_sibling()
+        return False
 
 
 # ----------------------------------------------------------- application --
 
-class Application(Gtk.Application):
+class Application(Adw.Application):
+    """Lot R1 — l'application passe de Gtk.Application à Adw.Application :
+    adw_init() est appelé nativement au démarrage (chaînage do_startup),
+    le thème Adwaita clair/sombre suit le système sans configuration."""
+
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.file = N.File(sur_changement=lambda: GLib.idle_add(self._file_changee))
@@ -1504,7 +2015,7 @@ class Application(Gtk.Application):
         self.retenue = False
 
     def do_startup(self):
-        Gtk.Application.do_startup(self)
+        Adw.Application.do_startup(self)  # appelle adw_init() (idempotent)
         Gtk.Window.set_default_icon_name(ICONE)
         p = Gtk.CssProvider()
         try:
@@ -1680,14 +2191,39 @@ class Application(Gtk.Application):
             self.preferences.connect("destroy", lambda *_: setattr(self, "preferences", None))
         self.preferences.present()
 
-    def afficher_notes_version(self):
+    def _fenetre_parent(self, parent):
+        """Lot R1 (révision revue) — parent des fenêtres secondaires (Notes,
+        Licence, À propos) : celui passé en argument, sinon la fenêtre
+        principale SI ELLE EXISTE DÉJÀ. On ne la crée plus cachée : pour une
+        invocation CLI one-shot (--a-propos, --notes-version) sans instance
+        ouverte, il n'y a pas de parent et la fenêtre s'ouvre seule, comme
+        avant R1 — l'application quittait alors à sa fermeture (régression
+        corrigée : la principale cachée faisait tourner l'app invisiblement
+        après fermeture du dialogue)."""
+        if parent is not None:
+            return parent
+        return self.principale  # None si jamais créée : pas de parent
+
+    def afficher_notes_version(self, parent=None):
+        parent = self._fenetre_parent(parent)
         if not self.notes_version:
-            self.notes_version = FenetreNotesVersion(self)
+            self.notes_version = FenetreNotesVersion(self, parent)
             self.notes_version.connect("destroy", lambda *_: setattr(self, "notes_version", None))
         self.notes_version.present()
 
     def afficher_a_propos(self, parent=None):
-        FenetreAPropos(self, parent).present()
+        parent = self._fenetre_parent(parent)
+        dialogue = FenetreAPropos(self, parent)
+        if parent is None:
+            # One-shot CLI sans fenêtre parente : un AdwDialog n'enregistre
+            # pas de GtkWindow auprès de l'application (vérifié par sonde :
+            # sans hold, run() quitte immédiatement). On retient l'application
+            # jusqu'à la fermeture du dialogue — comportement d'avant R1 :
+            # l'app quittait à la fermeture de la fenêtre À propos.
+            self.hold()
+            dialogue.dialogue.connect("closed", lambda *_: self.release())
+        dialogue.present(parent)
+        dialogue.focus_action_defaut()
 
 
 def main():
