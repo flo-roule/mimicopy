@@ -67,6 +67,20 @@ else
     echo "-- ignoré : pas de PR (contrôle fait par Testos)"
 fi
 
+echo "== Documentation =="
+python3 tools/documenter.py controler
+if git rev-parse -q --verify origin/main >/dev/null; then
+    # Signale le code modifié sans sa documentation, sans bloquer.
+    python3 tools/documenter.py impact --base origin/main
+else
+    echo "-- ignoré : impact (origin/main absent)"
+fi
+if command -v "${MMDC:-mmdc}" >/dev/null 2>&1; then
+    python3 tools/documenter.py diagrammes
+else
+    echo "-- ignoré : diagrammes (mermaid-cli absent)"
+fi
+
 echo "== Compilation du moteur Rust =="
 # --locked (lot 3.4) : Cargo.lock est versionné, le build ne doit pas le modifier
 cargo build --release --locked --manifest-path moteur/Cargo.toml 2>&1
