@@ -382,6 +382,50 @@ class TestInstaller(unittest.TestCase):
         self.assertEqual(code, 0, sortie)
         self.assertTrue(self._installe())
 
+    def _sans_rust(self, reponses, apt_echec=False):
+        """Sans moteur fourni ni Rust ; le paquet cargo, une fois installé, apporte un cargo factice."""
+        shutil.rmtree(self.projet / "bin")
+        (self.projet / "moteur").mkdir()
+        apt = self.shims / "apt-get"
+        cargo = (
+            "#!/bin/sh\nmkdir -p target/release\n"
+            f"printf '#!/bin/sh\\necho mimicopy-moteur {VERSION}\\n' > target/release/mimicopy-moteur\n"
+            "chmod 755 target/release/mimicopy-moteur\n"
+        )
+        (self.shims / "cargo.modele").write_text(cargo)
+        apt.write_text(
+            apt.read_text().replace(
+                '      echo "$p" >> "$MIMICOPY_TEST_ETAT"\n',
+                '      echo "$p" >> "$MIMICOPY_TEST_ETAT"\n'
+                f'      [ "$p" = cargo ] && install -m 755 "{self.shims}/cargo.modele" "{self.shims}/cargo"\n',
+            )
+        )
+        env = self._env(paquets=REQUIS + OPTIONS, apt_echec=apt_echec)
+        env.pop("CARGO_HOME", None)
+        env["PATH"] = os.pathsep.join(
+            d for d in env["PATH"].split(os.pathsep) if not (Path(d) / "cargo").exists()
+        )
+        return lancer_pty(["bash", "installer.sh"], env, self.projet, list(reponses))
+
+    def test_rust_installe_apres_accord(self):
+        code, sortie = self._sans_rust([""])
+        self.assertEqual(code, 0, sortie)
+        self.assertIn("cargo", self.etat.read_text())
+        self.assertTrue(self._installe())
+
+    def test_rust_refuse(self):
+        code, sortie = self._sans_rust(["n"])
+        self.assertEqual(code, 1, sortie)
+        self.assertIn("Rust est nécessaire", sortie)
+        self.assertNotIn("cargo", self.etat.read_text())
+        self.assertFalse(self._installe())
+
+    def test_rust_impossible_a_installer(self):
+        code, sortie = self._sans_rust(["", "n"], apt_echec=True)
+        self.assertEqual(code, 1, sortie)
+        self.assertIn("Rust est nécessaire", sortie)
+        self.assertFalse(self._installe())
+
     def test_rust_absent(self):
         code, sortie = self._lancer_sans_moteur_fourni()
         self.assertEqual(code, 1, sortie)
