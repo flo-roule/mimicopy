@@ -326,6 +326,68 @@ class TestInstaller(unittest.TestCase):
         self.assertEqual(code, 0, sortie)
         self.assertFalse((lib / "LICENSE").exists())
 
+    def test_extension_fournie_par_ubuntu(self):
+        """Ubuntu 26.04 : gnome-shell-extension-appindicator n'existe plus, son contenu
+        est dans gnome-shell-ubuntu-extensions. Il ne doit plus être réclamé."""
+        extension = "gnome-shell-extension-appindicator"
+        paquets = [p for p in REQUIS + OPTIONS if p != extension]
+        code, sortie = self._lancer(paquets=[*paquets, "gnome-shell-ubuntu-extensions"])
+        self.assertEqual(code, 0, sortie)
+        self.assertNotIn(extension, sortie)
+        self.assertIn("Toutes les dépendances sont déjà installées.", sortie)
+
+    def _lancer_sans_moteur_fourni(self, dossier_cargo=None):
+        """Installe depuis les sources, sans cargo dans le PATH. dossier_cargo : où poser
+        un cargo factice qui « compile » un moteur annonçant la bonne version."""
+        shutil.rmtree(self.projet / "bin")
+        (self.projet / "moteur").mkdir()
+        env = self._env(paquets=REQUIS + OPTIONS)
+        env.pop("CARGO_HOME", None)
+        env["PATH"] = os.pathsep.join(
+            d for d in env["PATH"].split(os.pathsep) if not (Path(d) / "cargo").exists()
+        )
+        if dossier_cargo is not None:
+            if dossier_cargo != self.home / ".cargo":
+                env["CARGO_HOME"] = str(dossier_cargo)
+            cargo = dossier_cargo / "bin" / "cargo"
+            cargo.parent.mkdir(parents=True)
+            cargo.write_text(
+                "#!/bin/sh\nmkdir -p target/release\n"
+                f"printf '#!/bin/sh\\necho mimicopy-moteur {VERSION}\\n'"
+                " > target/release/mimicopy-moteur\nchmod 755 target/release/mimicopy-moteur\n"
+            )
+            cargo.chmod(0o755)
+        resultat = subprocess.run(
+            ["bash", "installer.sh"],
+            cwd=self.projet,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            start_new_session=True,
+        )
+        return resultat.returncode, resultat.stdout + resultat.stderr
+
+    def test_rust_installe_hors_du_path(self):
+        """rustup installe cargo dans ~/.cargo/bin, absent du PATH tant que le terminal
+        n'a pas été rouvert ou configuré : l'installateur le trouve quand même."""
+        code, sortie = self._lancer_sans_moteur_fourni(self.home / ".cargo")
+        self.assertEqual(code, 0, sortie)
+        self.assertIn(f"Mimicopy {VERSION} est installée.", sortie)
+        self.assertTrue(self._installe())
+
+    def test_rust_dans_cargo_home(self):
+        code, sortie = self._lancer_sans_moteur_fourni(self.home / "rust")
+        self.assertEqual(code, 0, sortie)
+        self.assertTrue(self._installe())
+
+    def test_rust_absent(self):
+        code, sortie = self._lancer_sans_moteur_fourni()
+        self.assertEqual(code, 1, sortie)
+        self.assertIn("Rust est nécessaire", sortie)
+        self.assertFalse(self._installe())
+
 
 if __name__ == "__main__":
     unittest.main()
