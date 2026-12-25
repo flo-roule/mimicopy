@@ -249,6 +249,12 @@ if [[ "$annonce" != "$MOTEUR_ATTENDU" ]]; then
   if ! command -v cargo >/dev/null 2>&1 && [[ -x "$CARGO_BIN/cargo" ]]; then
     export PATH="$CARGO_BIN:$PATH"
   fi
+  if ! command -v cargo >/dev/null 2>&1 && [[ "$OPTION" != "--sans-dependances" ]] \
+     && command -v apt-get >/dev/null 2>&1 && { : </dev/tty; } 2>/dev/null; then
+    case "$(demander "Rust manque pour compiler le moteur. L'installer (paquet cargo) ? [O/n]" o)" in
+      o*|y*) installer_paquets cargo || echo "Rust n'a pas pu être installé."; hash -r ;;
+    esac
+  fi
   if ! command -v cargo >/dev/null 2>&1; then
     echo "Rust est nécessaire pour cela : https://rustup.rs (puis relancez l'installateur)."
     exit 1

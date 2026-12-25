@@ -201,7 +201,9 @@ git) se compare de la même façon : `sha256sum bin/mimicopy-moteur`.
 
 L'installateur compile le moteur avec cette même commande si le binaire fourni ne
 fonctionne pas sur votre système ou n'a pas le numéro de version de l'application. Il
-cherche `cargo` dans le `PATH`, puis dans `~/.cargo/bin` (ou `$CARGO_HOME/bin`).
+cherche `cargo` dans le `PATH`, puis dans `~/.cargo/bin` (ou `$CARGO_HOME/bin`). Si Rust
+manque, il propose d'installer le paquet `cargo` d'Ubuntu (Rust 1.82 ou plus récent est
+nécessaire : Ubuntu 26.04 convient).
 
 ## Développement
 
