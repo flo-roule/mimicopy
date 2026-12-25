@@ -200,7 +200,8 @@ distribué dans les tarballs de release (`bin/mimicopy-moteur`, non versionné d
 git) se compare de la même façon : `sha256sum bin/mimicopy-moteur`.
 
 L'installateur compile le moteur avec cette même commande si le binaire fourni ne
-fonctionne pas sur votre système ou n'a pas le numéro de version de l'application.
+fonctionne pas sur votre système ou n'a pas le numéro de version de l'application. Il
+cherche `cargo` dans le `PATH`, puis dans `~/.cargo/bin` (ou `$CARGO_HOME/bin`).
 
 ## Développement
 
