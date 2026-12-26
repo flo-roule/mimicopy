@@ -52,7 +52,8 @@ paquets_options() {
     || { OPTIONS+=(gir1.2-gtk-3.0); OPTIONS_TXT+=("icône de la barre du haut"); }
   paquet_installe gir1.2-ayatanaappindicator3-0.1 \
     || { OPTIONS+=(gir1.2-ayatanaappindicator3-0.1); OPTIONS_TXT+=("icône de la barre du haut"); }
-  paquet_installe gnome-shell-extension-appindicator \
+  # Depuis Ubuntu 26.04, gnome-shell-ubuntu-extensions fournit cette extension.
+  paquet_installe gnome-shell-extension-appindicator || paquet_installe gnome-shell-ubuntu-extensions \
     || { OPTIONS+=(gnome-shell-extension-appindicator); OPTIONS_TXT+=("affichage des icônes dans la barre du haut"); }
   paquet_installe python3-nautilus \
     || { OPTIONS+=(python3-nautilus); OPTIONS_TXT+=("actions dans le clic droit de Fichiers"); }
@@ -243,6 +244,11 @@ annonce="$("$MOTEUR" --version 2>/dev/null || true)"
 if [[ "$annonce" != "$MOTEUR_ATTENDU" ]]; then
   echo "Le moteur fourni est absent, inutilisable ici ou d'une autre version (${annonce:-aucune réponse}) :"
   echo "compilation depuis les sources…"
+  # rustup installe cargo ici, souvent sans que le terminal le connaisse.
+  CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"
+  if ! command -v cargo >/dev/null 2>&1 && [[ -x "$CARGO_BIN/cargo" ]]; then
+    export PATH="$CARGO_BIN:$PATH"
+  fi
   if ! command -v cargo >/dev/null 2>&1; then
     echo "Rust est nécessaire pour cela : https://rustup.rs (puis relancez l'installateur)."
     exit 1
