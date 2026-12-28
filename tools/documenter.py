@@ -17,12 +17,15 @@ Réglages facultatifs, .documentation.toml à la racine (motifs fnmatch, « * »
     [[impact]]
     code = ["src/db/*"]
     docs = ["docs/architecture/donnees.md"]
+
+La commande est lancée sans shell (ni variable, ni « ; », ni redirection) ; « python3 » y désigne le Python du contrôle.
 """
 import argparse
 import json
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -93,6 +96,13 @@ def lire_reglages(racine):
                     textes(e[cle], f"{nom}.{cle}")
                 elif not isinstance(e[cle], str) or not e[cle].strip():
                     raise Refus(f"{REGLAGES} : « commande » doit être un texte.")
+                else:
+                    try:
+                        vide = not shlex.split(e[cle])
+                    except ValueError as erreur:
+                        raise Refus(f"{REGLAGES} : « commande » illisible : {erreur}.") from None
+                    if vide:
+                        raise Refus(f"{REGLAGES} : « commande » est vide.")
     for e in d["genere"]:
         for f in e["fichiers"]:
             if f.startswith("/") or ".." in Path(f).parts:
@@ -229,9 +239,18 @@ def controler_adr(depot):
 
 
 def lancer(depot, entree):
+    """Sans shell. « python3 » est le Python qui lance ce script : la bonne version, avec les bibliothèques du projet."""
+    mots = shlex.split(entree["commande"])
+    programme = sys.executable if mots[0] == "python3" else shutil.which(mots[0], path=os.environ.get("PATH"))
+    if not programme and "/" in mots[0] and (depot.racine / mots[0]).is_file():
+        programme = str(depot.racine / mots[0])
+    if not programme:
+        return f"« {entree['commande']} » : programme introuvable : {mots[0]}"
     try:
-        r = subprocess.run(entree["commande"], shell=True, cwd=depot.racine, capture_output=True, text=True,
+        r = subprocess.run([programme, *mots[1:]], cwd=depot.racine, capture_output=True, text=True,
                            errors="replace", timeout=DELAI)
+    except OSError as e:
+        return f"« {entree['commande']} » : {e}"
     except subprocess.TimeoutExpired:
         return f"« {entree['commande']} » : plus de {DELAI} s"
     if r.returncode:
@@ -344,6 +363,8 @@ def ecrire_sarif(chemin, commande, problemes, notes):
                 if m[2]:
                     lieu["region"] = {"startLine": int(m[2])}
                 x["locations"] = [{"physicalLocation": lieu}]
+                if texte.startswith(" : ", m.end() - 1):
+                    x["message"]["text"] = texte[m.end() + 2:]
             resultats.append(x)
     rapport = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
                "runs": [{"tool": {"driver": {"name": "documenter"}}, "results": resultats}]}

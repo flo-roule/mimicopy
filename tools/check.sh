@@ -1,5 +1,5 @@
 #!/bin/bash
-# tools/check.sh — Pipeline qualité & sécurité Mimicopy (utilisé par Testos et en local)
+# tools/check.sh — Pipeline qualité & sécurité Mimicopy (utilisé par Baguette et en local)
 set -e
 cd "$(dirname "$0")/.."
 
@@ -53,18 +53,18 @@ python3 tools/publier.py controler
 
 echo "== Message de la PR =="
 # Titre et description de la PR : ils deviennent le message du commit de fusion
-# (squash), d'où publier.py tire le changelog. Testos fournit TESTOS_PR et
-# TESTOS_DEPOT ; gh lit la PR sur GitHub.
-if [ -n "${TESTOS_PR:-}" ]; then
-    if ! gh pr view "$TESTOS_PR" --repo "$TESTOS_DEPOT" --json title,body \
+# (squash), d'où publier.py tire le changelog. Baguette fournit BAGUETTE_PR et
+# BAGUETTE_DEPOT ; gh lit la PR sur GitHub.
+if [ -n "${BAGUETTE_PR:-}" ]; then
+    if ! gh pr view "$BAGUETTE_PR" --repo "$BAGUETTE_DEPOT" --json title,body \
             --jq '.title + "\n\n" + (.body // "")' > "$BAC/message-pr.txt"; then
-        echo "ERREUR : PR $TESTOS_PR illisible avec gh (outil absent, connexion, réseau ?)" >&2
+        echo "ERREUR : PR $BAGUETTE_PR illisible avec gh (outil absent, connexion, réseau ?)" >&2
         exit 1
     fi
     python3 tools/publier.py message < "$BAC/message-pr.txt"
     echo "  OK : titre et description conformes"
 else
-    echo "-- ignoré : pas de PR (contrôle fait par Testos)"
+    echo "-- ignoré : pas de PR (contrôle fait par Baguette)"
 fi
 
 echo "== Documentation =="

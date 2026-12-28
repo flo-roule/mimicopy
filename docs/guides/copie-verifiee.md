@@ -6,11 +6,12 @@
 2. Écriture effective sur le disque, puis relecture de chaque copie et comparaison des empreintes. Vers une clé USB, un
    disque externe ou un partage réseau, la relecture se fait sur le support lui-même et non dans la mémoire cache.
 3. Nouvelle copie des fichiers dont l'empreinte diffère. Si l'échec persiste, la copie fautive est renommée en
-   `.echec-verification`.
+   `.echec-verification`, ou supprimée sur un téléphone.
 4. En déplacement, seuls les originaux dont la copie a été vérifiée et qui n'ont pas changé pendant l'opération sont
    supprimés. Sur un même disque, le déplacement est un simple renommage, instantané et sans recopie.
 5. L'empreinte est enregistrée dans les attributs du fichier copié, pour pouvoir **revérifier plus tard** et détecter une
-   corruption silencieuse.
+   corruption silencieuse. Un fichier déplacé sur un même disque n'a pas été relu : la revérification le signale « sans
+   empreinte enregistrée », sauf s'il en avait déjà une.
 
 ## Quand un fichier existe déjà
 

@@ -8,14 +8,15 @@ courbe de débit en temps réel, historique et icône dans la barre du haut.
 Il faut un Linux de bureau avec GTK 4 et libadwaita 1.7 ou plus récent. L'installateur propose les paquets manquants sur les
 systèmes à `apt`, comme Ubuntu.
 
-Depuis les sources, avec [Rust](https://rustup.rs) 1.82 ou plus récent pour compiler le moteur :
+Depuis les sources, avec Rust 1.82 ou plus récent pour compiler le moteur. S'il manque, l'installateur propose le paquet
+`cargo` d'Ubuntu, assez récent sur Ubuntu 26.04 ; ailleurs, passez par [rustup](https://rustup.rs).
 
 ```bash
 git clone https://github.com/flo-roule/mimicopy.git
 bash mimicopy/installer.sh
 ```
 
-Depuis une archive de version, qui contient le moteur déjà compilé :
+Si vous avez reçu une archive de version, elle contient le moteur déjà compilé :
 
 ```bash
 tar xzf mimicopy-X.Y.Z.tar.gz   # X.Y.Z : la version téléchargée

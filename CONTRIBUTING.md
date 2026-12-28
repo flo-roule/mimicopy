@@ -81,7 +81,7 @@ Les tests Rust sont dans [moteur/tests/](moteur/tests/), un fichier par sujet. L
 5. La documentation dans le même commit. Options, événements ou réglages modifiés :
    `python3 tools/documenter.py generer`. Ne pas modifier `docs/reference/` ni `CHANGELOG.md` à la main.
 
-Les PR sont testées sur la machine du mainteneur par Testos, sa CI locale, qui poste le résultat sur la PR.
+Les PR sont testées sur la machine du mainteneur par Baguette, sa CI locale, qui poste le résultat sur la PR.
 
 ## Publier une version
 
