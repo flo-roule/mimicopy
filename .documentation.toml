@@ -1,0 +1,18 @@
+# Plans datés : non tenus à jour.
+ignorer = ["docs/plan-*.md"]
+
+[[genere]]
+fichiers = ["docs/reference/ligne-de-commande.md", "docs/reference/protocole.md", "docs/reference/reglages.md"]
+commande = "python3 tools/generer_reference.py"
+
+[[impact]]
+code = ["app/*", "moteur/src/*"]
+docs = ["docs/architecture/*", "docs/guides/*", "docs/reference/*"]
+
+[[impact]]
+code = ["installer.sh", "moteur/Cargo.toml"]
+docs = ["README.md", "CONTRIBUTING.md", "docs/architecture/*"]
+
+[[impact]]
+code = ["tools/check.sh", "tools/publier.py"]
+docs = ["CONTRIBUTING.md"]
